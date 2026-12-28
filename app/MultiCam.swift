@@ -21,6 +21,9 @@
 // source viewer hidden (single viewer) a bare Num digit goes to the timecode box (LESSONS.md): two viewers for G4 / G5.
 // The G-keys belong to G815 Lights (HID++): while this module is on and this app runs, it posts the distributed
 // notification community.auroville.g815.multicam {key: 1...5} instead of opening a page, and this module acts on it.
+// v38 (28.12.2026): with any app in front, not only Resolve; G815 Lights v46 sends and lights the keys whenever this module is on
+// and Resolve runs. Marko: "forcefully bring DaVinci Resolve in the foreground, press the action, and then keep DaVinci
+// Resolve in foreground": the focus is no longer lent and given back.
 // G815 Lights reads "modules.multicam" in ~/.config/resolve-actions.json at each press.
 import AppKit
 import ApplicationServices
@@ -66,6 +69,7 @@ final class MultiCamModule: ObservableObject {
     /// G(k) pressed, or its row clicked in the window
     func press(_ k: Int) {
         lastKey = k
+        let t0 = Date()
         work.async { [weak self] in
             guard let self = self else { return }
             guard let job = MULTICAM_KEYS.first(where: { $0.key == k }) else { return }
@@ -76,6 +80,7 @@ final class MultiCamModule: ObservableObject {
                 DispatchQueue.main.async { self.modeOn = true }
             }
             var r = MultiCamModule.send(job.code, job.mods)
+            let sent = String(format: ", %.0f ms", Date().timeIntervalSince(t0) * 1000)
             if k == 3 {
                 Thread.sleep(forTimeInterval: 0.25)
                 let m = MultiCamModule.ticked(MENU_MODE)
@@ -83,32 +88,39 @@ final class MultiCamModule: ObservableObject {
                 if r.isEmpty { r = "multicam mode " + (m == true ? "ON" : m == false ? "OFF" : "switched") }
             }
             if r.isEmpty { r = job.done }
+            r += sent
             let line = "G\(k): " + r
             log("multicam " + line)
             DispatchQueue.main.async { self.said = line }
         }
     }
 
-    /// One shortcut to Resolve. Resolve takes keys only while active: from the window (Resolve
-    /// behind) the focus is lent without raising it and given back (JKL.swift). "" when sent.
+    /// One shortcut to Resolve, which comes to the front for it and stays there (v38). "" when sent.
     static func send(_ code: CGKeyCode, _ mods: CGEventFlags) -> String {
         guard let resolve = resolveApp() else { return "DaVinci Resolve is not running" }
-        var from: NSRunningApplication?
-        if !resolveFront() {
-            DispatchQueue.main.sync { from = NSWorkspace.shared.frontmostApplication; focusWithoutRaise(resolve) }
-            Thread.sleep(forTimeInterval: 0.08)
-        }
+        guard bringFront(resolve) else { return "Resolve did not come to the front, no key sent" }
         for down in [true, false] {
             guard let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return "could not make the key" }
             e.flags = mods
             e.postToPid(resolve.processIdentifier)
-            Thread.sleep(forTimeInterval: 0.03)
-        }
-        if let a = from, a.bundleIdentifier != BUNDLE {
-            Thread.sleep(forTimeInterval: 0.3)
-            DispatchQueue.main.async { focusWithoutRaise(a) }
+            if down { Thread.sleep(forTimeInterval: 0.03) }
         }
         return ""
+    }
+
+    /// Resolve is the active app with its window on top, where he left it. Never on the main thread.
+    private static func bringFront(_ resolve: NSRunningApplication) -> Bool {
+        func active() -> Bool { DispatchQueue.main.sync { resolveFront() } }
+        if active() { return true }
+        // the focus at once (JKL.swift), then the window: macOS may refuse activate() from an app that is not active itself
+        DispatchQueue.main.sync { focusWithoutRaise(resolve); _ = resolve.activate() }
+        let ax = AXUIElementCreateApplication(resolve.processIdentifier)
+        AXUIElementSetMessagingTimeout(ax, 0.5)
+        if let w = attr(ax, kAXMainWindowAttribute) { AXUIElementPerformAction(w as! AXUIElement, kAXRaiseAction as CFString) }
+        let until = Date().addingTimeInterval(1)
+        while !active() { if Date() > until { return false }; Thread.sleep(forTimeInterval: 0.005) }
+        Thread.sleep(forTimeInterval: 0.06)          // Resolve takes a key this long after it became active (20.10.2026)
+        return true
     }
 
     func readMode() { work.async { let m = MultiCamModule.ticked(MENU_MODE); DispatchQueue.main.async { self.modeOn = m } } }

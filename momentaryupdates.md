@@ -252,3 +252,12 @@ Reading: G1 / G2 = cut to angle 1 / 2, G3 unchanged, G4 / G5 = switch to angle 1
 
 **Status:** v31: the check, the message, the voice and the restart are deleted, not switched off. Built and installed 24.12.2026 18:20;
 120 s with Resolve open: no hang line in the router log, no resolve-hang.json, the router answers.
+
+## 28.12.2026: the multicam keys with any app in front (v38, with G815 Lights v46)
+> "can you make my multicam keys G1 to G5 in DaVinci Resolve Assistant work ... So I can switch my cameras no matter foreground or background and continue working."
+> "When DaVinci Resolve is not in the foreground, my G keys don't work for switching cameras. So that must be available ... when I enable multicam in my Resolve helper assistant, then the G keys are always lighting up. Foreground or not foreground of DaVinci Resolve doesn't matter."
+
+> "forcefully bring DaVinci Resolve in the foreground, press the action, and then keep DaVinci Resolve in foreground."
+
+Reading: MULTICAM on = G1–G5 lit and working in every app. A press brings Resolve to the front, sends the key, and Resolve stays in front: no lend, no give-back. (Resolve has no API call for an angle, tried 28.12.2026.)
+**Status:** v38 built on the Mac and installed 28.12.2026; tests/multicam_behind.sh green on its second run: G5 G4 G2 G1 stopped, G5 while playing, 135 to 238 ms from press to key. First run: after G4 the Claude app came to the front, cause not known, not seen again. Not tried: G3 from another app, his own hand on the keys.
