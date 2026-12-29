@@ -268,3 +268,8 @@ Reading: MULTICAM on = G1–G5 lit and working in every app. A press brings Reso
 Measured: Resolve accepted the script connection and answered no command, for any script, also with playback stopped. A script thread in Resolve waited for the main thread, which was mostly idle. It answered at once off the Fairlight page (Project Manager 08:29, Edit 08:33); back on Fairlight it fell silent once (08:29) and stayed answering once (08:33). WHY Resolve falls silent there is not known.
 Found beside it and repaired in v39: the router's queue grew to 149 calls while Resolve was silent. Now one failed probe answers BUSY to all, and a call whose sender hung up never runs. v39 does not cure the silence.
 **Status:** v39 installed 29.12.2026 08:35. Live read on his Fairlight page 200; tests/test_e16_clip_level.py --knobs ALL PASSED (test project, MIDI made by the test). Not tried: his hand on the real knobs.
+
+## 29.12.2026: knob 16 of the E16, a press = play / stop (v41)
+> "The pressing on 16 should do play, stop, and then turning it goes to JKL. Actually Pressing is K, play/stop. Going backwards is J, turning forward is L."
+
+**Status:** v41 installed 29.12.2026 08:58. tests/test_e16_clip_level.py --transport ALL PASSED on Fairlight, then Edit (test project, MIDI made by the test); the E16's ring and screen seen by camera in 20 states. Not tried: his hand on the real knob.

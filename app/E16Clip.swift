@@ -1,6 +1,6 @@
 // E16Clip.swift: the OXI E16 sets clip levels in Resolve. Marko, 25.12.2026: "if I want to adjust the clip level on track 1,
 // I am turning the knob 1 ... I'm not selecting clips, I'm not selecting track, nothing." Sixteen knobs = audio tracks 1 to 16, down the columns (the
-// table: E16Knobs.swift). Knob 16 is the playback instead: a turn left = J, a press = K, a turn right = L (E16Transport, JKL.swift).
+// table: E16Knobs.swift). Knob 16 is the playback instead: a turn left = J, a press = play / stop (K, from a stop L), a turn right = L (E16Transport, JKL.swift).
 // Knob 15 is the page navigator: a press = Edit / Fairlight, a turn = the next or the previous page (E16PageKnob, Pages.swift).
 //
 // While the E16 switch is ON this app holds the E16 (E16Kit.swift, one owner at a time): Remote Mode, relative turns, 0.1 dB a
@@ -216,7 +216,7 @@ final class E16Clip: ObservableObject {
     }
 
     /// Knob 16 = J K L, Resolve's own transport keys (the scripting API has none); they work on every page, also while the API is
-    /// silent, and Resolve gets the focus lent when another app is in front (JKL.swift). A press is K: always a stop.
+    /// silent, and Resolve gets the focus lent when another app is in front (JKL.swift). A press: K while it plays, L when it stands.
     private func playPressed(_ source: MIDIEndpointRef, _ note: UInt8) {
         let now = CACurrentMediaTime()
         lock.lock()
@@ -434,7 +434,7 @@ struct E16Switch: View {
             }
         }
         .padding(.horizontal, 6).padding(.vertical, 4)
-        .help(e16.on ? "Each knob sets the level of the clip under the playhead on its audio track: tracks 1 to 4 down the left column, then 5 to 8, 9 to 12, 13 to 16. A press of the knob: 0 dB. Knob 15: press = Edit / Fairlight, turn = the next page. Knob 16: turn left = J, press = K, turn right = L. Click the badge: off. Right click: the E16's lights."
+        .help(e16.on ? "Each knob sets the level of the clip under the playhead on its audio track: tracks 1 to 4 down the left column, then 5 to 8, 9 to 12, 13 to 16. A press of the knob: 0 dB. Knob 15: press = Edit / Fairlight, turn = the next page. Knob 16: turn left = J, press = play / stop, turn right = L. Click the badge: off. Right click: the E16's lights."
                      : "Click the badge: the E16 works here, each knob sets the level of the clip under the playhead on its audio track. Right click: the E16's lights.")
     }
 }

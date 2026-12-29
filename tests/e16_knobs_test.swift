@@ -89,7 +89,11 @@ for n in 1...5 {
     check(t.state == .play && t.step == n, "the ring: forward, step \(n)")
     press16(t0 + 90)
 }
-check(keysOf { press16(700); press16(700.05); press16(701) } == ["K", "K", "K"] && t.state == .stop, "a press is always K: it never starts to play")
+// a press = play / stop (Marko, 29.12.2026: "Pressing is K, play/stop"): K only stops in Resolve, so from a stop it is L, one step
+check(keysOf { press16(700) } == ["L"] && t.state == .play && t.step == 1 && t.word == "PLAY", "stopped: a press plays")
+check(keysOf { press16(701) } == ["K"] && t.state == .stop && t.step == 0 && t.word == "STOP", "playing: a press stops")
+check(keysOf { press16(702); press16(703); press16(704); press16(705) } == ["L", "K", "L", "K"] && t.state == .stop, "press after press: play, stop, play, stop")
+check(keysOf { turn16(-1, 706); press16(707); press16(708); press16(709) } == ["J", "K", "L", "K"], "backwards: a press stops, the next one plays forward")
 check(keysOf { turn16(8, 710) } == ["L"] && keysOf { turn16(-8, 711) } == ["J"], "the size of a message is the E16's acceleration: one key")
 check(t.state == .reverse && t.step == 1, "the other direction begins at step 1")
 press16(719)
@@ -135,6 +139,34 @@ check(t.state == .stop, "K on Edit, Resolve still silent: the key counts")
 t.look(frame: 1200, at: 8.0); t.look(frame: 1200, at: 8.2)
 _ = t.turn(-1, at: 9.0); _ = t.turn(-1, at: 9.3); t.look(frame: 1200, at: 9.4); t.noAnswer()
 check(t.state == .reverse && t.step == 2, "backwards on Edit: silence does not make it forward")
+
+// the press follows what Resolve does, not only what the knob sent
+t = E16Transport()
+check(t.press(at: 0.5) == .k, "not known yet: the safe one, a stop")
+t = E16Transport(); t.look(frame: 100, at: 1.0); t.look(frame: 100, at: 1.2)
+t.look(frame: 105, at: 1.4); t.look(frame: 110, at: 1.6)
+check(t.press(at: 1.7) == .k && t.state == .stop, "he started it with his space bar: a press stops it")
+t.look(frame: 113, at: 2.3); t.look(frame: 113, at: 2.5)
+check(t.press(at: 2.6) == .l && t.state == .play, "it stands: a press plays")
+t.look(frame: 113, at: 2.7); t.look(frame: 118, at: 3.2); t.look(frame: 123, at: 3.4)
+check(t.state == .play && t.step == 1, "it plays")
+t.look(frame: 123, at: 3.6)
+check(t.state == .stop && t.press(at: 3.7) == .l, "stopped by hand or at the end: a press plays again")
+t.look(frame: 123, at: 5.3); t.look(frame: 123, at: 5.5)
+check(t.state == .stop, "the L did not arrive: the ring says STOP, not PLAY")
+_ = t.press(at: 6.0); t.noAnswer()
+check(t.state == .play && t.step == 1 && t.press(at: 7) == .k, "Edit is silent after the L: it plays, a press stops")
+
+// Resolve is slow to start (seen on Fairlight, 29.12.2026: STOP on the E16 while it already played): no false STOP in between
+t = E16Transport(); t.look(frame: 250, at: 1.0); t.look(frame: 250, at: 1.2)
+_ = t.press(at: 2.0)
+var slow: [String] = []
+for i in 1...20 { let at = 2.0 + Double(i) * 0.1; t.look(frame: at < 2.9 ? 250 : 250 + Int((at - 2.9) * 25), at: at); slow.append(t.word) }
+check(Set(slow) == ["PLAY"], "a slow start stays PLAY: \(slow)")
+check(t.press(at: 4.1) == .k, "and the next press stops")
+t.look(frame: 280, at: 4.7); t.look(frame: 280, at: 4.9); _ = t.press(at: 5.0)
+t.look(frame: 280, at: 5.1); t.look(frame: 284, at: 5.6); t.look(frame: 289, at: 5.8); t.look(frame: 289, at: 6.0)
+check(t.state == .stop, "seen moving, then it stands: STOP at once, no waiting")
 
 // KNOB 15 = the page navigator, against a made-up Resolve: the page it is on, and every OpenPage it gets
 final class FakeResolve {

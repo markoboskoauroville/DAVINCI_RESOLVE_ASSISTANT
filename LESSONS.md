@@ -95,3 +95,10 @@ After an install: click the E16 badge, or write ~/.config/mantra-e16-owner.json 
 - **Knob turns made before Resolve's first answer are kept and land when it answers**, here half an hour later (track 1, 4.6 to 4.2 dB).
 - **`macro do` with Resolve in front hangs while the API is silent**: its place check asks Resolve for the page. Accessibility presses work.
 - **Opening the Project Manager saves the open project** (seen in Resolve's log).
+
+## 29.12.2026 (v41: knob 16 press = play / stop)
+
+- **K never starts playback in Resolve** (measured on Fairlight and Edit): play is L, stop is K.
+- **Resolve starts up to about a second after L on Fairlight.** A playhead that stands right after the key is not a stop: the E16 said STOP
+  while it played, and a quick second press would have sent L again, faster play.
+- **After playing on Edit the router may answer busy for 1.5 s more**: a test of "stopped" must ask again, not once.

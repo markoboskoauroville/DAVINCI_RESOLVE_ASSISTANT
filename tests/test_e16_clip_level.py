@@ -8,6 +8,8 @@ the project TEST_EK1_E16 (16 audio tracks), and puts back the project, page and 
 PROJECT: it does not start when somebody touched the Mac in the last two minutes (--now: he said yes).
     test_e16_clip_level.py --knobs    the 14 level knobs, two knobs at once, missing tracks, the times (about a minute)
     test_e16_clip_level.py            everything of knob 1: pages, playing, stops, sources
+    test_e16_clip_level.py --transport   knob 16: a press = play / stop, a turn = J and L, on Fairlight, then on Edit;
+                                      --pictures DIR: the E16 through the Pixel 7 (mcam) at each state
     test_e16_clip_level.py --hold     only: two pictures of the E16 through the Nothing Phone: 16 tracks, 6 tracks"""
 import json
 import os
@@ -19,6 +21,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 import mido
 
@@ -272,11 +275,71 @@ result = t.GetTrackCount("audio")'''
     sh('wincap', APP, '/tmp/ek2c_window.png')
 
 
+def word():
+    """what the app's window says of knob 16: STOP, PLAY, L 2, J 1"""
+    m = re.search(r"value='(STOP|PLAY|[JL] [1-6])'", sh('macro', 'ax-tree', APP))
+    return m and m.group(1)
+
+
+def shot(name):
+    if '--pictures' in sys.argv:
+        out = os.path.join(sys.argv[sys.argv.index('--pictures') + 1], name + '.png')
+        subprocess.run(['mcam', 'snap', out], capture_output=True, timeout=20)
+
+
+def moving(wait):
+    """+1 forward, -1 backward, 0 stands. On Edit Resolve answers no script while it plays: no answer for `wait` s = 'silent'"""
+    look = 'result = project.GetCurrentTimeline().GetCurrentTimecode()'
+    try:
+        a = frames(run(look, 2, wait))
+        time.sleep(0.4)
+        b = frames(run(look, 2, 0))
+        return (b > a) - (b < a)
+    except RuntimeError:
+        return 'silent'
+
+
+def transport(port, inside):
+    def press():
+        port.send(mido.Message('note_on', note=15, velocity=127))
+        time.sleep(0.05)
+        port.send(mido.Message('note_off', note=15, velocity=0))
+
+    def step(page, name, act, want, says):
+        act()
+        time.sleep(1.2)
+        with ThreadPoolExecutor(3) as at_once:                 # three looks at the same state; after a stop the router may rest 1.5 s, a Resolve that plays on Edit stays silent all 5 s
+            seen = [at_once.submit(moving, 0 if want else 5), at_once.submit(word), at_once.submit(shot, '%s_%s' % (page, name.replace(' ', '_')))]
+            got, w = seen[0].result(), seen[1].result()
+        ok = got == want or (page == 'edit' and want != 0 and got == 'silent')
+        check('%s, %s: Resolve %s, the window says %s' % (page, name, {0: 'stands', 1: 'plays', -1: 'plays backwards'}[want], says), ok and w == says, (got, w))
+
+    for page in ('fairlight', 'edit'):
+        park(page, inside)
+        time.sleep(1)
+        check('%s: parked, the window says STOP' % page, word() == 'STOP', word())
+        shot(page + '_0_before')
+        right, left = lambda: turns(port, 1, knob=16), lambda: turns(port, 1, step=-1, knob=16)
+        try:
+            step(page, '1 press', press, 1, 'PLAY')
+            step(page, '2 press again', press, 0, 'STOP')
+            step(page, '3 turn right', right, 1, 'PLAY')
+            step(page, '4 press', press, 0, 'STOP')
+            step(page, '5 turn left', left, -1, 'J 1')
+            step(page, '6 press', press, 0, 'STOP')
+            step(page, '7 press', press, 1, 'PLAY')
+            step(page, '8 press', press, 0, 'STOP')
+            step(page, '9 two presses in 0.8 s', lambda: (press(), time.sleep(0.75), press()), 0, 'STOP')
+        finally:
+            stop()                                             # the menu, whatever the knob did
+
+
 def body():
     where = run('t = project.GetCurrentTimeline()\nresult = [(c.GetStart(), c.GetEnd()) for c in t.GetItemListInTrack("audio", 1)]')
     print('clips on track 1:', where, flush=True)
     tc = lambda f: '%02d:%02d:%02d:%02d' % (f // 90000, f // 1500 % 60, f // 25 % 60, f % 25)
     inside, late = tc(where[0][0] + 50), where[0][1]
+    was = held()
     check('the E16 switch turns ON', switch(True))
     for _ in range(2):
         time.sleep(1.5)
@@ -292,6 +355,8 @@ def body():
     try:
         if '--hold' in sys.argv:
             return hold(inside)
+        if '--transport' in sys.argv:
+            return transport(one, tc(where[0][0] + 250))
         if '--knobs' in sys.argv:
             return sixteen(one, inside)
         for secs in (3, 14):                                   # 14: longer than the router's own probe waits
@@ -348,7 +413,7 @@ def body():
     finally:
         one.close()
         two.close()
-        check('the E16 switch turns OFF', switch(False))
+        check('the E16 switch is as it was', switch(was))
 
 
 def main():

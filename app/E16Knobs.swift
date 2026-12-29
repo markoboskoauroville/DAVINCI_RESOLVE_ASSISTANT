@@ -92,21 +92,23 @@ struct E16Transport {
     private var moves = 0, quiet = 0.0                      // until `quiet` Resolve may not have followed the key yet
     private var sent = false
     private var keyAt = -1.0
+    private var startBy = 0.0                               // J or L sent, not seen moving yet: until then a standing playhead is a slow start
 
-    /// nil = no key: too soon after the last one (also after K: the knob moves a little under a press, the stop must stay)
+    /// nil = no key: too soon after the last one (also after a press: the knob moves a little under it, the stop or the play must stay)
     mutating func turn(_ messageStep: Int, at t: Double) -> E16Key? {
         guard messageStep != 0, t - keyAt >= E16_KEY_GAP else { return nil }
         run(messageStep < 0 ? .reverse : .play, one: 1)
         key(at: t)
         return messageStep < 0 ? .j : .l
     }
-    /// always K, a real stop
+    /// play / stop: K stops, both ways of playing; K does not start in Resolve, so from a stop it is L, plain play. Not known: K
     mutating func press(at t: Double) -> E16Key {
-        state = .stop; step = 0
+        let go = state == .stop
+        if go { run(.play, one: 1) } else { state = .stop; step = 0 }
         key(at: t)
-        return .k
+        return go ? .l : .k
     }
-    private mutating func key(at t: Double) { keyAt = t; sent = true; quiet = t + 0.5; moves = 0 }
+    private mutating func key(at t: Double) { keyAt = t; sent = true; quiet = t + 0.5; moves = 0; startBy = state == .stop ? 0 : t + 1.5 }
     /// the same direction: `one` step more; the other one begins at step 1
     private mutating func run(_ to: E16State, one: Int) {
         step = state == to ? min(E16_SPEEDS, step + one) : 1
@@ -116,10 +118,12 @@ struct E16Transport {
     /// Resolve answered
     mutating func look(frame: Int, at t: Double) {
         sent = false
+        if let l = last, frame != l.frame, (frame < l.frame) == (state == .reverse) { startBy = 0 }     // it started
         guard let l = last, t >= quiet else { last = (frame, t); moves = 0; return }
         guard t - l.at >= 0.15 else { return }              // too soon to tell a slow playhead from a standing one
         last = (frame, t)
         let way = (frame - l.frame).signum()
+        if way == 0, t < startBy { moves = 0; return }
         moves = way == 0 ? 0 : moves.signum() == -way ? way : moves + way
         if moves == 0 { state = .stop; step = 0 } else if abs(moves) >= 2 { run(way > 0 ? .play : .reverse, one: 0) }
     }
