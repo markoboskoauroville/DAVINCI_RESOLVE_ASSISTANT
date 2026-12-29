@@ -1,2 +1,7 @@
 build/
 __pycache__/
+*.md
+!README.md
+LESSONS.md
+TAKEOVER.md
+momentaryupdates.md
