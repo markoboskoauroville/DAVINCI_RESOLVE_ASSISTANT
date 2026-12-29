@@ -102,3 +102,9 @@ After an install: click the E16 badge, or write ~/.config/mantra-e16-owner.json 
 - **Resolve starts up to about a second after L on Fairlight.** A playhead that stands right after the key is not a stop: the E16 said STOP
   while it played, and a quick second press would have sent L again, faster play.
 - **After playing on Edit the router may answer busy for 1.5 s more**: a test of "stopped" must ask again, not once.
+
+## 29.12.2026 (v42: the E16's screen drawn by the app)
+
+- **The LABELS message holds 80 characters (16 + 16 x 4); FRAMEBUFFER holds 8 lines of 21** in a 5x7 font. 20 pictures were taken in 63 ms.
+- **No lit bar with dark letters on this small screen**: it outshines the name on it. Lit letters only.
+- **Photographing it**: 2x lens, a shutter of 1/50; at 1/200 the camera catches only some of the display's rows.

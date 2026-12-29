@@ -273,3 +273,8 @@ Found beside it and repaired in v39: the router's queue grew to 149 calls while 
 > "The pressing on 16 should do play, stop, and then turning it goes to JKL. Actually Pressing is K, play/stop. Going backwards is J, turning forward is L."
 
 **Status:** v41 installed 29.12.2026 08:58, released on GitHub (Latest) 09:02. tests/test_e16_clip_level.py --transport ALL PASSED on Fairlight, then Edit (test project, MIDI made by the test); the E16's ring and screen seen by camera in 20 states. Not tried: his hand on the real knob.
+
+## 29.12.2026: the E16's screen says the page and its jobs (v42)
+> "While you are building E16 for DaVinci Resolve, you must write in the matrix screen exactly on which page I am and what this page is doing."
+
+**Status:** v42 installed 29.12.2026 09:20. Line 1 CLIP LEVEL and Resolve's page, then the timecode, what the knobs do, the levels, knobs 15 and 16. tests/test_e16_knobs.sh reads the words back out of the bytes sent: ALL PASSED; the real screen read in a camera picture on Fairlight. Not tried live: a change of page, the screen while Resolve plays, his hand on the knobs.

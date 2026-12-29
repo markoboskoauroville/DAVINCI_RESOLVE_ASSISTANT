@@ -224,23 +224,48 @@ check(sentColours == [.edit, .color, .fairlight, .deliver].map(wire) && Set(sent
 check((0..<16).filter { e16SetsLevel(control: $0) }.map(e16Track).sorted() == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15], "tracks 12 and 16 have no knob")
 
 // THE TIMECODE, top middle of the E16's screen: live as Resolve says it, counted by the clock while Resolve is silent
-func screen(_ m: [UInt8]) -> [String] {                         // the bytes sent -> the title and the 16 cells
+func screen(_ m: [UInt8]) -> [String] {                         // the bytes sent -> the eight lines, read off the pixels
+    check(Array(m.prefix(E16Message.header.count + 2)) == E16Message.header + [0x06, 0x02] && m.last == 0xF7, "a FRAMEBUFFER message")
+    check(m.dropFirst().dropLast().allSatisfy { $0 < 0x80 }, "7-bit bytes only")
     let body = Array(m.dropFirst(E16Message.header.count + 2).dropLast())
     var raw: [UInt8] = []
     for i in stride(from: 0, to: body.count, by: 8) {
         for (k, b) in body[(i + 1)..<min(i + 8, body.count)].enumerated() { raw.append(b | (body[i] >> UInt8(k) & 1) << 7) }
     }
-    let s = raw.map { String(UnicodeScalar($0)) }.joined()
-    return [String(s.prefix(16))] + (0..<16).map { n in String(s.dropFirst(16 + n * 4).prefix(4)) }
+    check(raw.count == 1024, "128 x 64 pixels")
+    return (0..<8).map { line in
+        let top = line == 0 ? 0 : 1                             // the page name stands one row higher
+        return String((0..<E16Screen.columns).map { n -> Character in
+            let glyph = (0..<7).map { y in String((0..<5).map { x in ((raw[line * 128 + E16Screen.left + n * 6 + x] >> UInt8(y + top)) & 1 == 1) ? "#" : "." }) }
+            return E16Screen.font.first { $0.value == glyph }?.key ?? "\u{0}"
+        })
+    }
 }
+func sent(_ s: E16Screen) -> [String] { screen(s.message) }
 var tc = E16Timecode()
 check(tc.text(at: 1) == "", "nothing known: nothing shown")
 tc.answer(frame: 90000, rate: 25, drop: false, end: 90500, at: 10)
 tc.plays(false, at: 10)
 check(tc.text(at: 99) == "01:00:00:00", "parked: it stands")
-let sentScreen = screen(E16Message.labels(title: e16Title(tc.text(at: 99)), labels: ["-5.0", "", "+3.2"]))
-check(sentScreen[0] == "  01:00:00:00   ", "in the middle of the 15 characters that are seen")
-check(sentScreen[1] == "-5.0" && sentScreen[3] == "+3.2", "the levels keep their places")
+// THE SCREEN (Marko, 29.12.2026: "you must write in the matrix screen exactly on which page I am and what this page is doing")
+var cells16 = (1...16).map { "+\($0)" }; cells16[1] = ""; cells16[2] = "-100"; cells16[14] = "FAIR"; cells16[15] = "STOP"
+var seenScreen = sent(E16Screen(knobPage: .clipLevel, resolvePage: .fairlight, timecode: tc.text(at: 99), cells: cells16))
+for l in seenScreen { print("  |\(l)|") }
+check(seenScreen[0] == "CLIP LEVEL  FAIRLIGHT", "line 1: the knob page, and Resolve's page")
+check(seenScreen[1] == "     01:00:00:00     ", "the timecode in the middle")
+// the jobs, from the code's own constants: which knobs set a level, the step, the press, knobs 15 and 16
+let level = (0..<16).filter { e16SetsLevel(control: $0) }.map { $0 + 1 }
+check(level == Array(1...14) && level.allSatisfy { e16Resets(control: $0 - 1) }, "knobs 1 to 14 set a level, a press resets it")
+check(seenScreen[2] == "1-14 TURN DB PUSH 0DB", "what the level knobs do")
+check(seenScreen[7] == "15 PAGE  16 J/PLAY/L ", "what knobs 15 and 16 do")
+for r in 0..<4 { for c in 0..<4 {
+    let x = String(seenScreen[3 + r].dropFirst(c * 5 + 1).prefix(4)).trimmingCharacters(in: .whitespaces)
+    check(x == cells16[r * 4 + c], "cell \(r * 4 + c + 1) in its place: \(x)")
+} }
+for page in E16_PAGES { check(sent(E16Screen(knobPage: .clipLevel, resolvePage: page, timecode: "", cells: []))[0] == "CLIP LEVEL" + String(repeating: " ", count: 11 - page.page.count) + page.page.uppercased(), "Resolve's page \(page)") }
+seenScreen = sent(E16Screen(knobPage: .clipLevel, resolvePage: nil, timecode: "", cells: []))
+check(seenScreen[0].hasPrefix("CLIP LEVEL ") && seenScreen[2] == "1-14 TURN DB PUSH 0DB" && seenScreen[7].hasPrefix("15 PAGE"), "Resolve silent: the page and its jobs are there")
+for p in E16KnobPage.allCases { check(p.rawValue.count <= E16Screen.columns && p.job.count <= E16Screen.columns, "\(p) fits its lines") }
 tc.plays(true, at: 20)                                          // knob 16 on Edit, Resolve goes silent
 var seen: [String] = []
 for i in 0...200 { let x = tc.text(at: 20 + Double(i) * 0.05); if x != seen.last { seen.append(x) } }
@@ -275,8 +300,8 @@ check(sh.readout(at: 30) == E16Readout(text: "00:59:58:00", counted: true), "a s
 var st = E16Timecode()
 func both(_ t: Double) -> (status: String, device: String, counted: Bool) {
     let r = st.readout(at: t)
-    let top = screen(E16Message.labels(title: r.title, labels: []))[0]
-    return (r.text, top.trimmingCharacters(in: CharacterSet(charactersIn: " \0")), r.counted)
+    let top = sent(E16Screen(knobPage: .clipLevel, resolvePage: nil, timecode: r.text, cells: []))[1]
+    return (r.text, top.trimmingCharacters(in: .whitespaces), r.counted)
 }
 check(both(1) == ("", "", false), "status: nothing known, nothing shown")
 st.answer(frame: 69347, rate: 25, drop: false, end: 90500, at: 10)

@@ -19,9 +19,13 @@ turning the knob 1 ... I'm not selecting clips"*. The E16 word, first in the fir
   Audio tracks 12 and 16 have no knob. The colours of the special knobs: `E16_COLOURS`, one table.
 - v35, knob 15 = page navigator (`E16PageKnob`): press = Edit / Fairlight (from any other page: Edit), turn = next / previous page
   of Resolve's own bar (`bar` in ~/.config/pages.json), no wrap, one page a message; opened by `PagesModule.open`.
-- v33, the timecode of the playhead, top middle of the E16's screen: the title line of the LABELS message, 101 bytes with the 16
-  cells. `E16Timecode` (`app/E16Knobs.swift`): as read while Resolve answers; while it plays silently (Edit, Cut, Color) counted
-  by the clock from the last known frame. Write log: `defaults write community.auroville.davinciresolveactions e16Log -bool true`.
+- v42, the E16's screen says the knob page and its jobs (`app/E16Screen.swift`): the whole 128 x 64 picture (FRAMEBUFFER, 06 02), 8 lines
+  of 21 characters: knob page + Resolve's page; timecode; the level knobs' job; the 16 cells in 4 rows; knobs 15 and 16. A new knob page =
+  one case in `E16KnobPage` and `knobPage` in `app/E16Clip.swift` made a var; another page is drawn at once, else at most one picture in
+  `E16_SCREEN_GAP` (0.1 s). What was sent last: ~/.config/resolve-e16-screen.json (not rewritten for the timecode alone).
+- v33, the timecode of the playhead, middle of line 2 of that screen. `E16Timecode` (`app/E16Knobs.swift`): as read while Resolve
+  answers; while it plays silently (Edit, Cut, Color) counted by the clock from the last known frame. Write log:
+  `defaults write community.auroville.davinciresolveactions e16Log -bool true`.
 - Tests: `tests/test_e16_clip_script.py` (no Resolve), `tests/test_e16_clip_level.py` (the running app and Resolve, no hand;
   only on a copy of the timeline of TEST_EK1_E16, `--hold` takes pictures of the E16).
 

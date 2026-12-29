@@ -197,16 +197,11 @@ func e16Timecode(_ frame: Int, rate: Double, drop: Bool) -> String {
     return String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) + (drop ? ";" : ":") + String(format: "%02d", n % fps)
 }
 
-/// the top line of the E16's screen has 16 characters and shows 15: 11 of them in the middle (Marko, 25.12.2026: "a timecode
-/// readout top middle of the matrix display. I only need that one, current timecode")
-func e16Title(_ timecode: String) -> String { timecode.isEmpty ? "" : "  " + timecode + "   " }
-
 /// The playhead for the E16's screen. Resolve answers: its own number, as read. It plays and Resolve is silent (Edit, Cut,
 /// Color): counted by the clock from the last known frame, until Resolve answers again and puts it right.
-/// what the E16's top line and the window's status show, one value for both; counted = by the clock, not read from Resolve
+/// what the E16's screen (E16Screen.swift, line 2) and the window's status show, one value for both; counted = by the clock, not read from Resolve
 struct E16Readout: Equatable {
     let text: String, counted: Bool
-    var title: String { e16Title(text) }
 }
 
 struct E16Timecode {

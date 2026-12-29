@@ -52,6 +52,9 @@ final class E16Sources {
     }
 }
 
+let E16_SCREEN_GAP = 0.1
+let E16_SCREEN_FILE = JSONFile("resolve-e16-screen.json")
+
 final class E16Clip: ObservableObject {
     @Published private(set) var on = false
     @Published private(set) var found = false              // the E16 is on this Mac and answered ENTER
@@ -86,9 +89,12 @@ final class E16Clip: ObservableObject {
     private var knobs = E16Knobs()                          // the 16 levels and the steps on their way
     private var transport = E16Transport()                  // knob 16
     private var pageKnob = E16PageKnob()                    // knob 15
-    private var timecode = E16Timecode()                    // the top line of the E16's screen
+    private var timecode = E16Timecode()                    // line 2 of the E16's screen
+    private let knobPage = E16KnobPage.clipLevel            // line 1 and 3: what the level knobs do
     private var turnedAt: Double?                           // the first turn not yet answered, for the log
-    private var written: [String]?                          // the top line and the 16 cells on the E16's screen now
+    private var written: E16Screen?                         // on the E16's screen now
+    private var writtenAt = 0.0
+    private var late = false                                // a newer picture waits for E16_SCREEN_GAP
     private var ticker: DispatchSourceTimer?                // counts the timecode while Resolve is silent
     /// each write of the screen and the time from a turn to its level into the log, also while the app runs:
     /// defaults write community.auroville.davinciresolveactions e16Log -bool true
@@ -168,11 +174,11 @@ final class E16Clip: ObservableObject {
             port = p
             // how fast the screen takes text: 20 writes, then ENTER again; its answer comes after them
             let t0 = CACurrentMediaTime()
-            for i in 0..<20 { p.send(E16Message.labels(title: "", labels: ["\(i)"])) }
+            for i in 0..<20 { p.send(E16Screen(knobPage: knobPage, resolvePage: nil, timecode: "\(i)", cells: []).message) }
             let t1 = CACurrentMediaTime(), heard = p.enterRemote(timeout: 1)
             log(String(format: "E16 screen: 20 writes handed over in %.1f ms, ", (t1 - t0) * 1000)
                 + (heard ? String(format: "all taken after %.1f ms", (CACurrentMediaTime() - t0) * 1000) : "no answer after them"))
-            p.send(E16Message.clear)                        // paint() writes the timecode and the levels
+            p.send(E16Message.clear)                        // paint() writes the page, the timecode and the levels
             lock.lock(); written = nil; lock.unlock()
             rings.reset()
             log("E16 in Remote Mode")
@@ -288,14 +294,14 @@ final class E16Clip: ObservableObject {
 
     private func tick() {
         lock.lock()
-        let now = e16Title(timecode.text(at: CACurrentMediaTime()))
-        let old = !live || now == written?.first
+        let old = !live || !late && timecode.text(at: CACurrentMediaTime()) == written?.timecode
         lock.unlock()
         if !old { paint() }
     }
 
     /// each ring: its clip's level with the steps on their way, -60 ... +12 dB; amber above 0 dB; no clip or no track = dark.
-    /// The screen: the same levels in dB in the same places, no track numbers, and the timecode in the middle of the top line (Marko, 25.12.2026).
+    /// The screen (E16Screen.swift): the knob page, the timecode, what the knobs do, and the same levels in dB in the same places, no
+    /// track numbers (Marko, 25.12.2026 and 29.12.2026). A picture is 1 KB: at most ten a second, the newest wins; another page goes at once.
     private func paint() {
         lock.lock()
         let shown = (0..<16).map { knobs.shown(e16Track(control: $0)) }
@@ -304,16 +310,25 @@ final class E16Clip: ObservableObject {
         cells[at] = play?.word ?? ""
         let page = live ? pageKnob.state : nil, pageAt = E16_PAGE_KNOB - 1
         cells[pageAt] = page?.rawValue ?? ""
-        let clock = timecode.readout(at: CACurrentMediaTime()), title = clock.title
+        let now = CACurrentMediaTime(), clock = timecode.readout(at: now)
         // queued under the lock: the window never gets an older value after a newer one
         DispatchQueue.main.async { let v = clock.text.isEmpty ? nil : clock; if self.on, self.readout != v { self.readout = v } }
-        let fresh = written != [title] + cells
-        if fresh { written = [title] + cells }
-        if fresh, E16Light.shared.screen >= 0.5 {           // queued under the lock: an older screen never overtakes a newer one
-            let bytes = E16Message.labels(title: title, labels: cells), tell = logs
-            device.async { [self] in
-                port?.send(bytes)
-                if tell { log("E16 screen: \(title.trimmingCharacters(in: .whitespaces)), \(bytes.count) bytes: " + bytes.map { String(format: "%02X", $0) }.joined()) }
+        let screen = E16Screen(knobPage: knobPage, resolvePage: page, timecode: clock.text, cells: cells)
+        let samePage = written?.knobPage == screen.knobPage && written?.resolvePage == page
+        late = live && written != screen && samePage && now - writtenAt < E16_SCREEN_GAP      // tick() comes back for it
+        if live, written != screen, !late {
+            let told = written?.lines.enumerated().filter { $0.offset != 1 }.map(\.element)
+            written = screen; writtenAt = now
+            if E16Light.shared.screen >= 0.5 {              // queued under the lock: an older screen never overtakes a newer one
+                let tell = logs
+                device.async { [self] in
+                    guard let port else { return }
+                    let bytes = screen.message, lines = screen.lines
+                    port.send(bytes)
+                    // what was sent, for a look from outside; not for each frame of the timecode
+                    if told != lines.enumerated().filter({ $0.offset != 1 }).map(\.element) { E16_SCREEN_FILE.change { $0 = ["knob_page": screen.knobPage.rawValue, "lines": lines] } }
+                    if tell { log("E16 screen, \(bytes.count) bytes: " + lines.joined(separator: "|")) }
+                }
             }
         }
         lock.unlock()
