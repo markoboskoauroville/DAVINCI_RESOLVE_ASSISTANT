@@ -272,4 +272,4 @@ Found beside it and repaired in v39: the router's queue grew to 149 calls while 
 ## 29.12.2026: knob 16 of the E16, a press = play / stop (v41)
 > "The pressing on 16 should do play, stop, and then turning it goes to JKL. Actually Pressing is K, play/stop. Going backwards is J, turning forward is L."
 
-**Status:** v41 installed 29.12.2026 08:58. tests/test_e16_clip_level.py --transport ALL PASSED on Fairlight, then Edit (test project, MIDI made by the test); the E16's ring and screen seen by camera in 20 states. Not tried: his hand on the real knob.
+**Status:** v41 installed 29.12.2026 08:58, released on GitHub (Latest) 09:02. tests/test_e16_clip_level.py --transport ALL PASSED on Fairlight, then Edit (test project, MIDI made by the test); the E16's ring and screen seen by camera in 20 states. Not tried: his hand on the real knob.
