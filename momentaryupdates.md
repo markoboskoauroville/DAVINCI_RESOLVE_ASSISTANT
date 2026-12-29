@@ -261,3 +261,10 @@ Reading: G1 / G2 = cut to angle 1 / 2, G3 unchanged, G4 / G5 = switch to angle 1
 
 Reading: MULTICAM on = G1–G5 lit and working in every app. A press brings Resolve to the front, sends the key, and Resolve stays in front: no lend, no give-back. (Resolve has no API call for an angle, tried 28.12.2026.)
 **Status:** v38 built on the Mac and installed 28.12.2026; tests/multicam_behind.sh green on its second run: G5 G4 G2 G1 stopped, G5 while playing, 135 to 238 ms from press to key. First run: after G4 the Claude app came to the front, cause not known, not seen again. Not tried: G3 from another app, his own hand on the keys.
+
+## 29.12.2026: the E16 levels dead while Resolve answers no script (v39)
+> "I connected E16. It can only do play and stop ... The leveling of channels doesn't detect channels anymore. It's broken"
+
+Measured: Resolve accepts the script connection and never answers the first command, for every script, not only this app. The cause inside Resolve is not proven yet (suspects: playback, a blank Project Manager window behind the project).
+Found beside it and repaired in v39: while Resolve was silent the router's queue grew to 149 calls. Now one failed probe answers BUSY to all, and a call whose sender hung up never runs. This alone does not bring the levels back.
+**Status:** v39 built, NOT installed; tests/test_router_queue.py green against a made-up worker, not yet with Resolve.

@@ -35,7 +35,9 @@ import io
 import json
 import os
 import queue
+import select
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -194,7 +196,7 @@ class Router:
             except Exception:                                    # noqa: BLE001
                 pass
         try:
-            p.stdin.write(json.dumps(job) + '\n')
+            p.stdin.write(json.dumps({k: v for k, v in job.items() if k != '_socket'}) + '\n')
             p.stdin.flush()
         except OSError:
             self.spawn()
@@ -223,10 +225,22 @@ class Router:
             # the E16's looks come five times a second: the page and the frame rate are still looked at, once in LOOK
             if self.state == 'ready' and time.time() - getattr(self, '_looked', 0) > LOOK:
                 self.look()
+            if gone(job):
+                box.put((410, {'ok': False, 'error': 'the caller hung up'}))        # lets the call's thread end
+                self.note(job, 'given up', 0)
+                continue
             if self.state != 'ready' and not self.probe():
-                box.put((503, {'ok': False, 'busy': True, 'state': self.state, 'since': self.since,
-                               'error': 'Resolve is %s (for %ds): try again later' % (self.state, time.time() - self.since)}))
-                self.note(job, 'busy', 0)
+                self.busy(job, box)
+                while True:                                      # one failed probe answers everyone in line (29.12.2026)
+                    try:
+                        _, _, job, box = self.jobs.get_nowait()
+                    except queue.Empty:
+                        break
+                    self.busy(job, box)
+                continue
+            if gone(job):                                        # hung up during the probe
+                box.put((410, {'ok': False, 'error': 'the caller hung up'}))        # lets the call's thread end
+                self.note(job, 'given up', 0)
                 continue
             if job['kind'] == 'open' and time.time() - job.get('made', 0) > 1.5:
                 box.put((409, {'ok': False, 'error': 'too late: the page was asked 1.5 s ago, its keys went instead'}))
@@ -246,6 +260,11 @@ class Router:
                 self.page = job['page']
             box.put((200 if ans.get('ok') else 500, ans))
             self.note(job, 'ok' if ans.get('ok') else 'error ' + ans.get('error', ''), ans.get('seconds', 0))
+
+    def busy(self, job, box):
+        box.put((503, {'ok': False, 'busy': True, 'state': self.state, 'since': self.since,
+                       'error': 'Resolve is %s (for %ds): try again later' % (self.state, time.time() - self.since)}))
+        self.note(job, 'busy', 0)
 
     def probe(self):
         """Does Resolve answer a small call in PROBE seconds?"""
@@ -328,6 +347,16 @@ class Router:
                 'queued': self.jobs.qsize(), 'hold': h, 'last': self.last, 'pid': os.getpid()}
 
 
+def gone(job):
+    """The sender has hung up (its own time limit passed): nobody waits for this call, so it never runs. 29.12.2026: 149 calls
+    stood in line while Resolve was silent; one given up must not run (a page switch, say) whenever Resolve comes back."""
+    s = job.get('_socket')
+    try:
+        return bool(s and select.select([s], [], [], 0)[0] and s.recv(1, socket.MSG_PEEK) == b'')
+    except (OSError, ValueError):
+        return True
+
+
 def resolve_running():
     try:
         return subprocess.run(['pgrep', '-f', 'DaVinci Resolve.app/Contents/MacOS/Resolve'],
@@ -389,12 +418,13 @@ class Door(BaseHTTPRequestHandler):
             page = (b.get('page') or q.get('page') or '').lower()
             if page not in PAGES:
                 return self.send(400, {'error': 'no page called ' + page})
-            self.send(*R.submit({'kind': 'open', 'page': page, 'who': who, 'timeout': PROBE, 'made': time.time()}, 0))
+            self.send(*R.submit({'kind': 'open', 'page': page, 'who': who, 'timeout': PROBE, 'made': time.time(),
+                             '_socket': self.connection}, 0))
         elif u.path == '/run':
             if not (b.get('code') or b.get('file')):
                 return self.send(400, {'error': 'give "code" or "file"'})
             job = {'kind': 'run', 'who': who, 'code': b.get('code'), 'file': b.get('file'), 'args': b.get('args', []),
-                   'quiet': bool(b.get('quiet')), 'timeout': min(float(b.get('timeout', 60)), 1800)}
+                   'quiet': bool(b.get('quiet')), '_socket': self.connection, 'timeout': min(float(b.get('timeout', 60)), 1800)}
             self.send(*R.submit(job, 1))
         elif u.path == '/hold':
             if R.hold and R.hold['until'] > time.time() and R.hold['who'] != who:
