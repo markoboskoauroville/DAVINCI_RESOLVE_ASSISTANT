@@ -37,6 +37,7 @@ final class Umbrella: NSObject, ObservableObject, NSMenuDelegate {
 
     override init() {
         super.init()
+        MackiePort.shared.open()             // v46: the line to the keeper of the Mackie port
         let saved = SETTINGS.read()["modules"] as? [String: Bool] ?? [:]
         // first run: the modules that were on in the star's Lua apps stay on
         on = ["pages": saved["pages"] ?? true, "display": saved["display"] ?? true, "import": saved["import"] ?? true, "jkl": saved["jkl"] ?? true, "multicam": saved["multicam"] ?? false]
@@ -53,6 +54,7 @@ final class Umbrella: NSObject, ObservableObject, NSMenuDelegate {
         let nc = NSWorkspace.shared.notificationCenter
         nc.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] n in
             guard (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == BUNDLE else { return }
+            NSApp.setActivationPolicy(.regular)
             self?.paint()
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) { self?.pages.resolveCame(); self?.display.read(); self?.paint() }   // the project needs a moment
         }
@@ -60,10 +62,11 @@ final class Umbrella: NSObject, ObservableObject, NSMenuDelegate {
             guard (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == BUNDLE else { return }
             self?.pages.resolveLeft(); self?.paint()
             // v19 (Marko, 4.11.2026: "Make sure this app starts with DaVinci Resolve and also closes with DaVinci Resolve"):
-            // Resolve gone, this app goes too; the star (v14, row `with`) opens it again with the next Resolve
+            // Resolve gone, this app goes out of sight. v46 (29.12.2026): it stays running, so it is there with the
+            // next Resolve; no window, no Dock icon, no word in the menu bar, the E16 given back
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 if resolveApp() != nil { return }
-                NSApp.terminate(nil)
+                self?.outOfSight()
             }
         }
         // every shortcut is his only while Resolve is in front
@@ -75,6 +78,13 @@ final class Umbrella: NSObject, ObservableObject, NSMenuDelegate {
         if resolveApp() != nil { display.read() }
         paint()
         Updater.checkAtStart()
+    }
+
+    func outOfSight() {
+        MackiePort.shared.resolveLeft()
+        if e16.on { e16.flip() }
+        for w in NSApp.windows where w.title.contains("DaVinci Resolve Assistant") { w.close() }
+        NSApp.setActivationPolicy(.accessory)
     }
 
     func setModule(_ k: String, _ v: Bool) {
@@ -378,15 +388,27 @@ let TABS = ["ACTIONS", "MODS", "MULTICAM"]
 let UMBRELLA = Umbrella()
 
 final class Delegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ n: Notification) {
+        if CommandLine.arguments.contains("--login") { NSApp.setActivationPolicy(.accessory) }
+    }
     func applicationDidFinishLaunching(_ n: Notification) {
         _ = UMBRELLA
+        Login.applyAtStart()
         // v16: never a request at login (--login); the PERMISSIONS word waits in the window
         let atLogin = CommandLine.arguments.contains("--login")
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: !atLogin] as CFDictionary)
+        // v46: at login it starts without its window and without taking the front; the Dock icon comes with Resolve
+        if atLogin {
+            DispatchQueue.main.async {
+                for w in NSApp.windows where w.title.contains("DaVinci Resolve Assistant") { w.close() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if resolveApp() != nil { NSApp.setActivationPolicy(.regular) } }
+            }
+        }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
     // v3 (19.10.2026): the reopen (the star's row, the Dock) brings the window back, or lets the WindowGroup make a new one
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        s.setActivationPolicy(.regular)                      // v46: opened by hand while it was out of sight
         let ws = s.windows.filter { $0.title.contains("DaVinci Resolve Assistant") && ($0.isMiniaturized || $0.isVisible) }
         if ws.isEmpty { return true }
         for w in ws { w.deminiaturize(nil); w.makeKeyAndOrderFront(nil) }
@@ -396,7 +418,15 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ n: Notification) { UMBRELLA.e16.quit(); UMBRELLA.pages.stopHelper() }
 }
 
-@main struct DaVinciResolveActions: App {
+// v46: the same binary is the keeper of the Mackie port (Mackie.swift), without any of the app
+@main enum Start {
+    static func main() {
+        if CommandLine.arguments.contains("--mackie-port") { MackieKeeper.run() }
+        DaVinciResolveActions.main()
+    }
+}
+
+struct DaVinciResolveActions: App {
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate
     var body: some Scene {
         WindowGroup("DaVinci Resolve Assistant (Mantra)") {

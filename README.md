@@ -5,6 +5,8 @@ app, the import button and MultiCam keys. It carries the router through which ot
 
 - Download: https://github.com/markoboskoauroville/DAVINCI_RESOLVE_ASSISTANT/releases/latest (`app.zip`). The app finds
   new versions itself and asks before it updates.
+- It starts at login and stays out of sight while Resolve is closed. A small part of it always runs and holds the Mackie (MCU) port over
+  which Resolve takes track and bus faders: that port must be there before Resolve starts.
 - Needs macOS 14, DaVinci Resolve Studio and the Accessibility permission.
 - Build: `./build.sh` (signs with "Mantra Apps", installs in /Applications); `NO_INSTALL=1 ./build.sh` only builds.
 
