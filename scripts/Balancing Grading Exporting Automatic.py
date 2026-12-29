@@ -68,6 +68,7 @@ def get_resolve():
 
 # v9 (28.10.2026): each part is a step, so the app's PLAY / NEXT STEP / STOP / RESTART reach it (steps.py)
 try:
+    sys.dont_write_bytecode = True      # v45: nothing written into the app bundle
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from steps import step, say
 except ImportError:                                       # copied alone into Resolve's Scripts menu

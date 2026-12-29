@@ -4,11 +4,12 @@ import SwiftUI
 import AppKit
 import Carbon.HIToolbox
 
-let VERSION = 44
+let VERSION = 45
 let APP_NAME = "DaVinci Resolve Assistant"
 let RELEASES = "https://github.com/markoboskoauroville/DAVINCI_RESOLVE_ASSISTANT/releases/latest"
 let BUNDLE = "com.blackmagic-design.DaVinciResolve"
-let PYTHON = NSHomeDirectory() + "/.pyenv/versions/3.10.14/bin/python3"
+// v45: every Python the app starts inherits "write no bytecode": a __pycache__ inside the bundle breaks the code seal
+let PYTHON: String = { setenv("PYTHONDONTWRITEBYTECODE", "1", 1); return NSHomeDirectory() + "/.pyenv/versions/3.10.14/bin/python3" }()
 // the scripts ship inside the app (Resources/scripts); in a development run they are read from the repository
 let SCRIPTS: String = {
     let inApp = (Bundle.main.resourcePath ?? "") + "/scripts"

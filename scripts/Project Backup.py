@@ -30,6 +30,7 @@ import subprocess
 import sys
 import time
 
+sys.dont_write_bytecode = True      # v45: nothing written into the app bundle
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from steps import step, say  # noqa: E402
 

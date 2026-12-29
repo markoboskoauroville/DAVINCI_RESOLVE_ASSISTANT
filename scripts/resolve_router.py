@@ -47,6 +47,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+sys.dont_write_bytecode = True      # v45: it runs from the app's signed bundle, a __pycache__ there breaks the seal
 sys.path.insert(0, os.path.expanduser('~/.local/lib/mantra'))
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.expanduser('~/.config/resolve-router.log')

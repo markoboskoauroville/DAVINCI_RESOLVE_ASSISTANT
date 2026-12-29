@@ -27,6 +27,8 @@ jobs:
         run: python3 tests/test_no_hang_detector.py
       - name: Multicam key table
         run: python3 tests/test_multicam_keys.py
+      - name: The app writes nothing into its bundle
+        run: python3 tests/test_bundle_untouched.py
       - name: Build
         run: SIGN=- NO_INSTALL=1 ./build.sh
       - name: Pack

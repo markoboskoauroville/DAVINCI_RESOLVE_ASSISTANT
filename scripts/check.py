@@ -33,6 +33,7 @@ trouble = []
 
 
 try:                                                          # v9: steps under the app's PLAY / NEXT STEP (steps.py)
+    sys.dont_write_bytecode = True      # v45: nothing written into the app bundle
     sys.path.insert(0, HERE)
     from steps import step, say
 except ImportError:
