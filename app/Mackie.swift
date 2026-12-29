@@ -9,6 +9,7 @@
 import CoreMIDI
 import Foundation
 import AppKit
+import QuartzCore
 
 let MACKIE_NAME = "DRA MCU TEST"                            // the name Resolve's setting was measured with
 let MACKIE_KEEPER = "community.auroville.resolveassistant.mackie.keeper"
@@ -49,13 +50,20 @@ final class MackiePort {
     private let lock = NSLock()
     private var levels: [Int: Int] = [:]
     private var line: MackieLine?
+    /// strip, position: Resolve told it; on the line's own thread
+    var onFader: ((Int, Int) -> Void)?
+    private var tell: Bool { UserDefaults.standard.bool(forKey: "e16Log") }
 
     func open() {
         guard line == nil else { return }
         line = MackieLine(from: MACKIE_APP, to: MACKIE_KEEPER) { [weak self] b in
             guard let self else { return }
-            self.lock.lock(); defer { self.lock.unlock() }
-            for i in stride(from: 0, to: b.count - 2, by: 3) where b[i] & 0xF0 == 0xE0 { self.levels[Int(b[i] & 0xF)] = Int(b[i + 1]) | Int(b[i + 2]) << 7 }
+            for i in stride(from: 0, to: b.count - 2, by: 3) where b[i] & 0xF0 == 0xE0 {
+                let s = Int(b[i] & 0xF), v = Int(b[i + 1]) | Int(b[i + 2]) << 7
+                self.lock.lock(); self.levels[s] = v; self.lock.unlock()
+                if self.tell { log(String(format: "mackie < strip %d %d at %.4f", s + 1, v, CACurrentMediaTime())) }
+                self.onFader?(s, v)
+            }
         }
         line?.send([])
         // the door for tests: one MIDI message as hex, one notification each ("E1 00 40")
@@ -64,13 +72,15 @@ final class MackiePort {
             self?.line?.send((n.userInfo?["bytes"] as? String ?? "").split(separator: " ").compactMap { UInt8($0, radix: 16) })
         })
     }
-    /// one strip's fader: touched, set (0 ... 16383; 12000 = 0 dB), let go
-    func fader(_ strip: Int, _ value: Int) {
-        let v = max(0, min(16383, value)), s = UInt8(strip & 7)
-        line?.send([0x90, 0x68 + s, 0x7F, 0xE0 + s, UInt8(v & 0x7F), UInt8(v >> 7), 0x90, 0x68 + s, 0])
+    /// three-byte messages for Resolve (E16Faders.swift makes them)
+    func send(_ b: [UInt8]) {
+        if tell { log(String(format: "mackie > %@ at %.4f", b.map { String(format: "%02X", $0) }.joined(separator: " "), CACurrentMediaTime())) }
+        line?.send(b)
     }
-    /// the last position (0 ... 16383) Resolve told for a strip (0 ... 7)
-    func level(_ strip: Int) -> Int? { lock.lock(); defer { lock.unlock() }; return levels[strip] }
+    /// the keeper tells every fader it knows
+    func ask() { line?.send([]) }
+    /// the last position (0 ... 16383) Resolve told for each strip (0 ... 7)
+    var told: [Int: Int] { lock.lock(); defer { lock.unlock() }; return levels }
     func resolveLeft() { lock.lock(); levels = [:]; lock.unlock() }
 }
 

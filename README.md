@@ -7,6 +7,7 @@ app, the import button and MultiCam keys. It carries the router through which ot
   new versions itself and asks before it updates.
 - It starts at login and stays out of sight while Resolve is closed. A small part of it always runs and holds the Mackie (MCU) port over
   which Resolve takes track and bus faders: that port must be there before Resolve starts.
+- With an OXI E16: knob 15 turns between CLIP LEVEL and TRACK LEVEL; knobs 1 to 14 set the clip levels or the track faders, a press is 0 dB.
 - Needs macOS 14, DaVinci Resolve Studio and the Accessibility permission.
 - Build: `./build.sh` (signs with "Mantra Apps", installs in /Applications); `NO_INSTALL=1 ./build.sh` only builds.
 

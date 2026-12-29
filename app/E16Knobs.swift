@@ -21,7 +21,8 @@ func e16Track(control k: Int) -> Int { (k % 4) * 4 + k / 4 + 1 }
 /// and L forward is turning clockwise." Numbered as on the device; it sets no level.
 let E16_PLAY_KNOB = 16
 /// Marko, 25.12.2026: "make knob 15 very special. When I press it, it toggles between Fairlight and edit page. When I turn it, it
-/// goes page by page ... So this is basically a page navigator." It sets no level either.
+/// goes page by page ... So this is basically a page navigator." 29.12.2026: "15 knob is for turning around the pages", the pages of
+/// the knobs themselves (E16KnobPage, E16Screen.swift): so a turn = CLIP / TRACK, a press = Edit / Fairlight as before. It sets no level either.
 let E16_PAGE_KNOB = 15
 func e16SetsLevel(control k: Int) -> Bool { ![E16_PAGE_KNOB, E16_PLAY_KNOB].contains(k + 1) }
 
@@ -29,6 +30,7 @@ func e16SetsLevel(control k: Int) -> Bool { ![E16_PAGE_KNOB, E16_PLAY_KNOB].cont
 /// The pages carry the names the scripting API has for them, in the order of Resolve's own menu Workspace > Switch to Page (21.2.2).
 enum E16State: String, CaseIterable {
     case play = "PLAY", stop = "STOP", reverse = "REV"
+    case clip = "CLIP", track = "TRCK"                      // the knob pages
     case media = "MDIA", photo = "PHOT", cut = "CUT", edit = "EDIT", fusion = "FUSN", color = "COLR", fairlight = "FAIR", deliver = "DELV"
     var page: String { "\(self)" }
     init?(page: String) {
@@ -42,6 +44,8 @@ let E16_COLOURS: [E16State: Int] = [
     .play: 0x33D17A,
     .stop: 0xE5484D,
     .reverse: 0xFFFFFF,
+    .clip: 0x00FF50,
+    .track: 0x0018FF,
     .media: 0x9B4DFF,
     .photo: 0xFFA8D0,
     .cut: 0xB8C4FF,
@@ -155,14 +159,7 @@ struct E16Transport {
     }
 }
 
-/// the pages ticked in Resolve (pages_helper.py enabled_pages), in Resolve's order; not known = all of them
-func e16Bar(_ names: [String]) -> [E16State] {
-    let bar = E16_PAGES.filter { names.contains($0.page) }
-    return bar.isEmpty ? E16_PAGES : bar
-}
-
-/// Knob 15. One message of the E16 = one page, whatever its size (1 ... 8 is the E16's acceleration, not detents). A quick turn
-/// runs ahead of Resolve: the ring shows the page asked for, and only the last one is opened.
+/// Knob 15's press: Resolve's page, Edit <-> Fairlight. The screen shows the page asked for at once, before Resolve has opened it.
 struct E16PageKnob {
     private(set) var state: E16State?                       // the page shown: Resolve's, or the one asked for
     private var real: E16State?
@@ -173,13 +170,8 @@ struct E16PageKnob {
         real = page
         if !waiting || page == nil { state = page; waiting = false }
     }
-    /// true = another page is asked for; at the first and the last page of the bar it stops
-    mutating func turn(_ step: Int, bar: [E16State]) -> Bool {
-        guard let s = state, let at = E16_PAGES.firstIndex(of: s) else { return false }
-        let next = step > 0 ? E16_PAGES[(at + 1)...].first(where: bar.contains) : E16_PAGES[..<at].last(where: bar.contains)
-        return ask(next)
-    }
     /// Edit <-> Fairlight; from any other page: Edit
+    /// true = another page is asked for
     mutating func press() -> Bool { state == nil ? false : ask(state == .edit ? .fairlight : .edit) }
     private mutating func ask(_ page: E16State?) -> Bool {
         guard let page else { return false }

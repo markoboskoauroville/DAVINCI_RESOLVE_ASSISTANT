@@ -1,7 +1,8 @@
 // E16Clip.swift: the OXI E16 sets clip levels in Resolve. Marko, 25.12.2026: "if I want to adjust the clip level on track 1,
 // I am turning the knob 1 ... I'm not selecting clips, I'm not selecting track, nothing." Sixteen knobs = audio tracks 1 to 16, down the columns (the
 // table: E16Knobs.swift). Knob 16 is the playback instead: a turn left = J, a press = play / stop (K, from a stop L), a turn right = L (E16Transport, JKL.swift).
-// Knob 15 is the page navigator: a press = Edit / Fairlight, a turn = the next or the previous page (E16PageKnob, Pages.swift).
+// Knob 15 turns the pages of the knobs (E16KnobPage): CLIP = the clip levels, TRACK = the track faders over the Mackie port
+// (E16Faders.swift, Mackie.swift); a press = Edit / Fairlight in Resolve (E16PageKnob, Pages.swift).
 //
 // While the E16 switch is ON this app holds the E16 (E16Kit.swift, one owner at a time): Remote Mode, relative turns, 0.1 dB a
 // step, so there is no 127 limit and no jump. The turns come in on EVERY MIDI source of the E16 (E16Sources), are summed, and
@@ -60,10 +61,10 @@ final class E16Clip: ObservableObject {
     @Published private(set) var found = false              // the E16 is on this Mac and answered ENTER
     @Published private(set) var playback: E16Transport?          // knob 16: what the row beside the switch shows
     @Published private(set) var readout: E16Readout?         // the timecode beside it, as on the E16's screen
-    @Published private(set) var page: E16State?              // knob 15: the page, as on its ring
+    @Published private(set) var page: E16State?              // Resolve's page
+    @Published private(set) var knobsDo = E16KnobPage.clipLevel      // knob 15: the page of the knobs, as on its ring
     private weak var pages: PagesModule?
     private var pageWatch: AnyCancellable?
-    private var pageSteps: [Int] = [], pageFrom = 0.0, pageNow: DispatchWorkItem?      // main thread: one turn of knob 15, for one OpenPage
     private var playSteps: [String] = [], playFrom = 0.0, playLog: DispatchWorkItem?      // main thread: one turn of knob 16, for the log
     private let hub = E16Hub.shared
     private var watch: AnyCancellable?
@@ -88,9 +89,11 @@ final class E16Clip: ObservableObject {
     private var gate = TurnGate()
     private var knobs = E16Knobs()                          // the 16 levels and the steps on their way
     private var transport = E16Transport()                  // knob 16
-    private var pageKnob = E16PageKnob()                    // knob 15
+    private var pageKnob = E16PageKnob()                    // knob 15's press
+    private var faders = E16Faders()                        // the TRACK page
+    private let toFaders = DispatchQueue(label: "mantra.e16.faders", qos: .userInteractive)
     private var timecode = E16Timecode()                    // line 2 of the E16's screen
-    private let knobPage = E16KnobPage.clipLevel            // line 1 and 3: what the level knobs do
+    private var knobPage = E16KnobPage.clipLevel            // knob 15's turn; line 1 and 3: what the level knobs do
     private var turnedAt: Double?                           // the first turn not yet answered, for the log
     @Published var dropped = 0                              // turns too old to be done, shown in the window for a while
     private var forget: DispatchWorkItem?
@@ -108,6 +111,14 @@ final class E16Clip: ObservableObject {
             guard let self else { return }
             self.lock.lock(); self.pageKnob.resolve(E16State(page: name)); self.lock.unlock()
             self.paint()
+        }
+        MackiePort.shared.onFader = { [weak self] s, v in
+            guard let self else { return }
+            self.lock.lock()
+            self.faders.heard(strip: s, value: v, at: CACurrentMediaTime())
+            let show = self.live && self.knobPage == .trackLevel
+            self.lock.unlock()
+            if show { self.pump(); self.paint() }
         }
         _ = rings                                           // made here, before two threads can ask for it
         hub.start(app: APP_NAME)
@@ -130,6 +141,7 @@ final class E16Clip: ObservableObject {
         log("E16 \(mine ? "ON" : "OFF")")
         lock.lock()
         live = mine; run += 1; knobs = E16Knobs(); gate = TurnGate(); transport = E16Transport(); timecode = E16Timecode(); turnedAt = nil
+        knobPage = .clipLevel; faders.gone()
         let r = run
         lock.broadcast(); lock.unlock()
         if mine {
@@ -176,7 +188,7 @@ final class E16Clip: ObservableObject {
             port = p
             // how fast the screen takes text: 20 writes, then ENTER again; its answer comes after them
             let t0 = CACurrentMediaTime()
-            for i in 0..<20 { p.send(E16Screen(knobPage: knobPage, resolvePage: nil, timecode: "\(i)", cells: []).message) }
+            for i in 0..<20 { p.send(E16Screen(knobPage: .clipLevel, resolvePage: nil, timecode: "\(i)", cells: []).message) }
             let t1 = CACurrentMediaTime(), heard = p.enterRemote(timeout: 1)
             log(String(format: "E16 screen: 20 writes handed over in %.1f ms, ", (t1 - t0) * 1000)
                 + (heard ? String(format: "all taken after %.1f ms", (CACurrentMediaTime() - t0) * 1000) : "no answer after them"))
@@ -194,13 +206,29 @@ final class E16Clip: ObservableObject {
         let step = E16Message.step(value)
         lock.lock()
         guard live, step != 0, gate.accepts(source, cc, at: CACurrentMediaTime()) else { lock.unlock(); return }
-        if Int(cc) == E16_PAGE_KNOB { lock.unlock(); DispatchQueue.main.async { self.pageTurned(step) }; return }
+        if Int(cc) == E16_PAGE_KNOB {
+            let to = knobPage.turned(step), other = to != knobPage
+            knobPage = to
+            if other, to == .trackLevel {                    // what Resolve told so far, then both banks are read
+                faders.enter()
+                for (s, v) in MackiePort.shared.told { faders.heard(strip: s, value: v, at: CACurrentMediaTime()) }
+            }
+            lock.unlock()
+            if other { log("E16: knob \(cc) turned: knob page \(to.rawValue)"); paint(); pump() }
+            return
+        }
         if Int(cc) == E16_PLAY_KNOB {
             let t = CACurrentMediaTime(), key = transport.turn(step, at: t)
             if key != nil { timecode.follow(transport, at: t) }
             lock.unlock()
             if let key { paint(); send(key) }
             DispatchQueue.main.async { self.playTurned(step, key, at: t) }
+            return
+        }
+        if knobPage == .trackLevel {
+            let kept = faders.turn(track: e16Track(control: Int(cc) - 1), step, at: CACurrentMediaTime())
+            lock.unlock()
+            if kept { pump(); paint() }
             return
         }
         let kept = knobs.turn(track: e16Track(control: Int(cc) - 1), step, at: CACurrentMediaTime())
@@ -217,10 +245,27 @@ final class E16Clip: ObservableObject {
         let track = e16Track(control: Int(note))
         lock.lock()
         guard live, gate.accepts(source, note + 1, at: CACurrentMediaTime()) else { lock.unlock(); return }     // the turns' number
-        let kept = knobs.press(track: track, at: CACurrentMediaTime())
+        let onTrack = knobPage == .trackLevel
+        let kept = onTrack ? faders.press(track: track, at: CACurrentMediaTime()) : knobs.press(track: track, at: CACurrentMediaTime())
         lock.signal(); lock.unlock()
-        log("E16: knob \(note + 1) pressed, track \(track)" + (kept ? " to 0 dB" : ": no such track"))
-        if kept { paint() }
+        log("E16: knob \(note + 1) pressed, \(onTrack ? "fader of " : "")track \(track)" + (kept ? " to 0 dB" : ": no such track"))
+        if kept { if onTrack { pump() }; paint() }
+    }
+
+    /// what the TRACK page has for Resolve goes out, in order; it comes back by itself while a bank change settles
+    private func pump() {
+        toFaders.async { [self] in
+            while true {
+                lock.lock()
+                guard live, knobPage == .trackLevel else { lock.unlock(); return }
+                let now = CACurrentMediaTime(), was = faders.dropped, (bytes, again) = faders.next(at: now), lost = faders.dropped - was
+                lock.unlock()
+                if lost > 0 { tellDropped(lost) }
+                if !bytes.isEmpty { MackiePort.shared.send(bytes) }
+                guard let again else { paint(); return }
+                if again > now { toFaders.asyncAfter(deadline: .now() + (again - now)) { self.pump() }; return }
+            }
+        }
     }
 
     /// Knob 16 = J K L, Resolve's own transport keys (the scripting API has none); they work on every page, also while the API is
@@ -258,23 +303,7 @@ final class E16Clip: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
     }
 
-    /// Knob 15, on the main thread, where Pages.swift lives. The page is opened 0.12 s after the last message: a quick turn over
-    /// three pages is one OpenPage. The log tells the messages of each turn: how many the E16 sends for one detent is not measured yet.
-    private func pageTurned(_ step: Int) {
-        let bar = e16Bar(PAGES_FILE.read()["bar"] as? [String] ?? [])
-        if pageSteps.isEmpty { pageFrom = CACurrentMediaTime() }
-        pageSteps.append(step)
-        lock.lock(); let asked = pageKnob.turn(step, bar: bar); lock.unlock()
-        if asked { paint() }
-        pageNow?.cancel()
-        let w = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            let steps = self.pageSteps.map { String(format: "%+d", $0) }.joined(separator: " "); self.pageSteps = []
-            self.openPage(String(format: "turned, messages %@ in %.0f ms", steps, max(0, CACurrentMediaTime() - self.pageFrom - 0.12) * 1000))
-        }
-        pageNow = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: w)
-    }
+    /// Knob 15 pressed, on the main thread, where Pages.swift lives
     private func pagePressed(_ source: MIDIEndpointRef, _ note: UInt8) {
         lock.lock()
         guard live, gate.accepts(source, note + 1, at: CACurrentMediaTime()) else { lock.unlock(); return }
@@ -306,12 +335,13 @@ final class E16Clip: ObservableObject {
     /// track numbers (Marko, 25.12.2026 and 29.12.2026). A picture is 1 KB: at most ten a second, the newest wins; another page goes at once.
     private func paint() {
         lock.lock()
-        let shown = (0..<16).map { knobs.shown(e16Track(control: $0)) }
+        let knobPage = self.knobPage, onTrack = knobPage == .trackLevel
+        let shown = (0..<16).map { onTrack ? faders.shown(e16Track(control: $0)) : knobs.shown(e16Track(control: $0)) }
         let play = live && transport.state != nil ? transport : nil, at = E16_PLAY_KNOB - 1
         var cells = shown.map { $0.map(e16Cell) ?? "" }
         cells[at] = play?.word ?? ""
         let page = live ? pageKnob.state : nil, pageAt = E16_PAGE_KNOB - 1
-        cells[pageAt] = page?.rawValue ?? ""
+        cells[pageAt] = live ? knobPage.state.rawValue : ""
         let now = CACurrentMediaTime(), clock = timecode.readout(at: now)
         // queued under the lock: the window never gets an older value after a newer one
         DispatchQueue.main.async { let v = clock.text.isEmpty ? nil : clock; if self.on, self.readout != v { self.readout = v } }
@@ -334,16 +364,17 @@ final class E16Clip: ObservableObject {
             }
         }
         lock.unlock()
-        DispatchQueue.main.async { if self.playback?.word != play?.word { self.playback = play }; if self.page != page { self.page = page } }
+        DispatchQueue.main.async { if self.playback?.word != play?.word { self.playback = play }; if self.page != page { self.page = page }; if self.knobsDo != knobPage { self.knobsDo = knobPage } }
         let k = E16Light.shared.ledLevel
         func c(_ v: Double) -> Int { k <= 0 ? 0 : max(v > 0 ? 1 : 0, Int((v * k).rounded())) }
         var all = shown.map { dB -> Ring in
             guard let dB else { return Ring(r: 0, g: 0, b: 0, amount: 0) }
             let amount = max(0.04, min(1, (dB + 60) / 72))
+            if onTrack, dB <= 0.001 { var r = e16Ring(.track, led: k); r.amount = amount; return r }     // the TRACK page's own colour
             return dB > 0.001 ? Ring(r: c(127), g: c(70), b: 0, amount: amount) : Ring(r: 0, g: c(127), b: c(40), amount: amount)
         }
         all[at] = play?.ring(led: k) ?? Ring(r: 0, g: 0, b: 0, amount: 0)
-        all[pageAt] = page.map { e16Ring($0, led: k) } ?? Ring(r: 0, g: 0, b: 0, amount: 0)
+        all[pageAt] = live ? e16Ring(knobPage.state, led: k) : Ring(r: 0, g: 0, b: 0, amount: 0)
         rings.update(all)
     }
 
@@ -383,7 +414,8 @@ final class E16Clip: ObservableObject {
                 if unknown != 0 { knobs.giveBack(landed: res["landed"] as? [Int] ?? [], at: CACurrentMediaTime()); unknown = 0 }
                 var read: [Int: Double?] = [:]              // a turn answers for its own tracks, a look for those it read
                 for (n, v) in res["levels"] as? [String: Any] ?? [:] { if let n = Int(n) { read.updateValue((v as? NSNumber)?.doubleValue, forKey: n) } }
-                _ = knobs.answer(timeline: res["tl"] as? String, count: res["count"] as? Int ?? 0, levels: read)
+                let other = knobs.answer(timeline: res["tl"] as? String, count: res["count"] as? Int ?? 0, levels: read)
+                faders.tracks(res["count"] as? Int ?? 0, other: other)
                 if let f = res["frame"] as? Int {
                     transport.look(frame: f, at: CACurrentMediaTime())
                     timecode.answer(frame: f, rate: (res["rate"] as? NSNumber)?.doubleValue ?? 25, drop: res["drop"] as? Bool ?? false,
@@ -406,10 +438,10 @@ final class E16Clip: ObservableObject {
                     transport.noAnswer()
                     timecode.follow(transport, at: timecode.at)     // silent since the last answer
                 }
-                if body["state"] as? String == "gone" { knobs = E16Knobs(); told = 0; transport = E16Transport(); timecode = E16Timecode(); unknown = 0 }
+                if body["state"] as? String == "gone" { knobs = E16Knobs(); faders.gone(); told = 0; transport = E16Transport(); timecode = E16Timecode(); unknown = 0 }
             }
             lock.unlock()
-            paint()
+            paint(); pump()
         }
     }
 
@@ -445,8 +477,11 @@ final class E16Clip: ObservableObject {
     }
 }
 
+/// a ring's colour as a word on the dark window: a dark one (TRACK's blue) is mixed with white until it can be read
 func e16Colour(_ s: E16State) -> Color {
-    let c = e16RGB(E16_COLOURS[s] ?? 0).map { Double($0) / 255 }
+    var c = e16RGB(E16_COLOURS[s] ?? 0).map { Double($0) / 255 }
+    let light = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    if light < 0.35 { let w = (0.35 - light) / (1 - light); c = c.map { $0 + (1 - $0) * w } }
     return Color(red: c[0], green: c[1], blue: c[2])
 }
 
@@ -467,7 +502,10 @@ struct E16Switch: View {
             if e16.on, e16.found, let p = e16.playback, let s = p.state {        // knob 16, in the colour of its ring
                 Text(p.word).font(.system(size: 9, weight: .bold)).foregroundColor(e16Colour(s))
             }
-            if e16.on, e16.found, let p = e16.page {            // knob 15, in the colour of its ring
+            if e16.on, e16.found {                              // knob 15: what the knobs do now, in the colour of its ring
+                Text(e16.knobsDo.rawValue).font(.system(size: 9, weight: .bold)).foregroundColor(e16Colour(e16.knobsDo.state)).lineLimit(1).fixedSize()
+            }
+            if e16.on, e16.found, let p = e16.page {            // Resolve's page
                 Text(p.rawValue).font(.system(size: 9, weight: .bold)).foregroundColor(e16Colour(p))
             }
             if e16.on, e16.found, let r = e16.readout {         // grey with ~ : counted by the clock, not read from Resolve
@@ -477,7 +515,7 @@ struct E16Switch: View {
             }
         }
         .padding(.horizontal, 6).padding(.vertical, 4)
-        .help(e16.on ? "Each knob sets the level of the clip under the playhead on its audio track: tracks 1 to 4 down the left column, then 5 to 8, 9 to 12, 13 to 16. A press of the knob: 0 dB. Knob 15: press = Edit / Fairlight, turn = the next page. Knob 16: turn left = J, press = play / stop, turn right = L. Click the badge: off. Right click: the E16's lights."
+        .help(e16.on ? "CLIP LEVEL: each knob sets the clip under the playhead on its audio track. TRACK LEVEL: each knob moves the fader of its audio track. Tracks 1 to 4 down the left column, then 5 to 8, 9 to 12, 13 to 16. A press of the knob: 0 dB. Knob 15: turn = CLIP LEVEL / TRACK LEVEL, press = Edit / Fairlight in Resolve. Knob 16: turn left = J, press = play / stop, turn right = L. Click the badge: off. Right click: the E16's lights."
                      : "Click the badge: the E16 works here, each knob sets the level of the clip under the playhead on its audio track. Right click: the E16's lights.")
     }
 }

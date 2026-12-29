@@ -6,16 +6,24 @@ import Foundation
 
 /// The knob pages: the name is line 1 of the screen, `job` says what the level knobs do there. A new page is one more case.
 enum E16KnobPage: String, CaseIterable {
-    case clipLevel = "CLIP LEVEL"
+    case clipLevel = "CLIP LEVEL", trackLevel = "TRACK LEVEL"
+    /// its colour (E16_COLOURS) and its short word, on ring 15 and in the window
+    var state: E16State { self == .clipLevel ? .clip : .track }
+    /// one message of knob 15 = one page, whatever its size (the E16's acceleration); at the first and the last page it stops
+    func turned(_ step: Int) -> E16KnobPage {
+        let all = E16KnobPage.allCases, i = all.firstIndex(of: self)! + step.signum()
+        return all.indices.contains(i) ? all[i] : self
+    }
     /// at most 21 characters; the knobs' numbers come from the table in E16Knobs.swift
     var job: String {
         let k = (0..<16).filter { e16SetsLevel(control: $0) }.map { $0 + 1 }
         switch self {
-        case .clipLevel: return "\(k.first!)-\(k.last!) TURN DB PUSH 0DB"
+        case .clipLevel: return "\(k.first!)-\(k.last!) CLIP DB PUSH 0DB"
+        case .trackLevel: return "\(k.first!)-\(k.last!) FADER  PUSH 0DB"
         }
     }
 }
-/// knobs 15 and 16, the same on every knob page: Resolve's page; turn left J, press play / stop, turn right L
+/// knobs 15 and 16, the same on every knob page: turn = the knob page, press = Edit / Fairlight; turn left J, press play / stop, turn right L
 let E16_SPECIAL_JOBS = "\(E16_PAGE_KNOB) PAGE  \(E16_PLAY_KNOB) J/PLAY/L"
 
 struct E16Screen: Equatable {

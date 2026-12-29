@@ -226,57 +226,24 @@ t.look(frame: 280, at: 4.7); t.look(frame: 280, at: 4.9); _ = t.press(at: 5.0)
 t.look(frame: 280, at: 5.1); t.look(frame: 284, at: 5.6); t.look(frame: 289, at: 5.8); t.look(frame: 289, at: 6.0)
 check(t.state == .stop, "seen moving, then it stands: STOP at once, no waiting")
 
-// KNOB 15 = the page navigator, against a made-up Resolve: the page it is on, and every OpenPage it gets
-final class FakeResolve {
-    var page = "edit", opened: [String] = []
-    func OpenPage(_ p: String) { page = p; opened.append(p) }
-}
-let fake = FakeResolve()
-let hisBar = e16Bar(["edit", "color", "fairlight", "deliver"])      // his page bar, 25.12.2026
-var n15 = E16PageKnob()
-func looks() { n15.resolve(E16State(page: fake.page)) }
-func opens() { if let p = n15.take() { fake.OpenPage(p.page) }; looks() }
-func turnTo(_ step: Int, _ want: String, _ what: String) { _ = n15.turn(step, bar: hisBar); opens(); check(fake.page == want && n15.state?.page == want, what) }
-func pressTo(_ want: String, _ what: String) { _ = n15.press(); opens(); check(fake.page == want && n15.state?.page == want, what) }
-
+// KNOB 15 pressed = Edit / Fairlight, against a made-up Resolve (its turn = the knob pages: e16_faders_test.swift)
+var n15 = E16PageKnob(), at15 = "edit", opened: [String] = []
+func looks() { n15.resolve(E16State(page: at15)) }
+func opens() { if let p = n15.take() { at15 = p.page; opened.append(p.page) }; looks() }
+func pressTo(_ want: String, _ what: String) { _ = n15.press(); opens(); check(at15 == want && n15.state?.page == want, what) }
 check(E16_PAGE_KNOB == 15 && !e16Resets(control: 14) && !e16SetsLevel(control: 14), "knob 15: no reset, no level")
 check(E16_PAGES.map(\.page) == ["media", "photo", "cut", "edit", "fusion", "color", "fairlight", "deliver"], "Resolve 21.2.2's own order, by its API names")
-check(e16Bar(["photo", "edit", "media"]).map(\.page) == ["media", "photo", "edit"], "the bar in Resolve's order, whatever order it is read in")
-check(e16Bar([]) == E16_PAGES, "bar not known: every page")
-check(!n15.turn(1, bar: hisBar) && !n15.press() && n15.take() == nil, "page not known: nothing")
+check(!n15.press() && n15.take() == nil, "page not known: nothing")
 looks()
-pressTo("fairlight", "press on Edit = Fairlight")
-pressTo("edit", "press on Fairlight = Edit")
-turnTo(1, "color", "right from Edit = Color, Fusion is not in his bar")
-pressTo("edit", "press on any other page = Edit")
-turnTo(1, "color", "right"); turnTo(1, "fairlight", "Color -> Fairlight"); turnTo(1, "deliver", "Fairlight -> Deliver")
-var calls = fake.opened.count
-turnTo(1, "deliver", "the last page: it stops")
-check(fake.opened.count == calls, "nothing is opened at the end")
-turnTo(-1, "fairlight", "left"); turnTo(-1, "color", "left"); turnTo(-1, "edit", "left")
-calls = fake.opened.count
-turnTo(-1, "edit", "the first page: it stops")
-check(fake.opened.count == calls, "nothing is opened at the start")
-turnTo(8, "color", "a fast message (8) is one page, not eight")
-turnTo(-8, "edit", "and back")
-// three messages before the first page is opened: only the last page is, and the ring is there already
-calls = fake.opened.count
-_ = n15.turn(1, bar: hisBar); _ = n15.turn(1, bar: hisBar); looks(); _ = n15.turn(1, bar: hisBar)
-check(n15.state == .deliver, "the ring runs ahead of Resolve")
-opens(); check(fake.opened.count == calls + 1 && fake.page == "deliver", "one OpenPage for a quick turn")
-fake.page = "cut"; looks()                                      // opened by hand, not in his bar
-turnTo(1, "edit", "right from a page outside the bar: the next one in it")
-fake.page = "cut"; looks(); calls = fake.opened.count
-turnTo(-1, "cut", "left of it there is none")
-check(fake.opened.count == calls, "nothing opened")
+pressTo("fairlight", "press on Edit = Fairlight"); pressTo("edit", "press on Fairlight = Edit")
+at15 = "color"; looks(); pressTo("edit", "press on any other page = Edit")
+_ = n15.press(); looks()
+check(n15.state == .fairlight, "the page asked for is shown before Resolve is there")
+opens(); check(opened == ["fairlight", "edit", "edit", "fairlight"], "one OpenPage a press: \(opened)")
 
-// each page its own colour, told apart from every other state, and a page change sends it
+// each page its own colour, told apart from every other state
 func apart(_ a: E16State, _ b: E16State) -> Int { zip(e16RGB(E16_COLOURS[a]!), e16RGB(E16_COLOURS[b]!)).map { abs($0 - $1) }.reduce(0, +) }
 for a in E16State.allCases { for b in E16State.allCases where a != b { check(apart(a, b) >= 100, "\(a) and \(b) look alike") } }
-fake.page = "edit"; looks()
-var sentColours: [[Int]] = [wire(n15.state!)]
-for _ in 0..<3 { _ = n15.turn(1, bar: hisBar); opens(); sentColours.append(wire(n15.state!)) }
-check(sentColours == [.edit, .color, .fairlight, .deliver].map(wire) && Set(sentColours).count == 4, "a page change sends its colour")
 
 // a level is never touched by control 15: its track has no knob
 check((0..<16).filter { e16SetsLevel(control: $0) }.map(e16Track).sorted() == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15], "tracks 12 and 16 have no knob")
@@ -314,7 +281,7 @@ check(seenScreen[1] == "     01:00:00:00     ", "the timecode in the middle")
 // the jobs, from the code's own constants: which knobs set a level, the step, the press, knobs 15 and 16
 let level = (0..<16).filter { e16SetsLevel(control: $0) }.map { $0 + 1 }
 check(level == Array(1...14) && level.allSatisfy { e16Resets(control: $0 - 1) }, "knobs 1 to 14 set a level, a press resets it")
-check(seenScreen[2] == "1-14 TURN DB PUSH 0DB", "what the level knobs do")
+check(seenScreen[2] == "1-14 CLIP DB PUSH 0DB", "what the level knobs do")
 check(seenScreen[7] == "15 PAGE  16 J/PLAY/L ", "what knobs 15 and 16 do")
 for r in 0..<4 { for c in 0..<4 {
     let x = String(seenScreen[3 + r].dropFirst(c * 5 + 1).prefix(4)).trimmingCharacters(in: .whitespaces)
@@ -322,7 +289,7 @@ for r in 0..<4 { for c in 0..<4 {
 } }
 for page in E16_PAGES { check(sent(E16Screen(knobPage: .clipLevel, resolvePage: page, timecode: "", cells: []))[0] == "CLIP LEVEL" + String(repeating: " ", count: 11 - page.page.count) + page.page.uppercased(), "Resolve's page \(page)") }
 seenScreen = sent(E16Screen(knobPage: .clipLevel, resolvePage: nil, timecode: "", cells: []))
-check(seenScreen[0].hasPrefix("CLIP LEVEL ") && seenScreen[2] == "1-14 TURN DB PUSH 0DB" && seenScreen[7].hasPrefix("15 PAGE"), "Resolve silent: the page and its jobs are there")
+check(seenScreen[0].hasPrefix("CLIP LEVEL ") && seenScreen[2] == "1-14 CLIP DB PUSH 0DB" && seenScreen[7].hasPrefix("15 PAGE"), "Resolve silent: the page and its jobs are there")
 for p in E16KnobPage.allCases { check(p.rawValue.count <= E16Screen.columns && p.job.count <= E16Screen.columns, "\(p) fits its lines") }
 tc.plays(true, at: 20)                                          // knob 16 on Edit, Resolve goes silent
 var seen: [String] = []
