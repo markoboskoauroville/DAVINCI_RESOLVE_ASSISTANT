@@ -277,4 +277,4 @@ Found beside it and repaired in v39: the router's queue grew to 149 calls while 
 ## 29.12.2026: the E16's screen says the page and its jobs (v42)
 > "While you are building E16 for DaVinci Resolve, you must write in the matrix screen exactly on which page I am and what this page is doing."
 
-**Status:** v42 installed 29.12.2026 09:20. Line 1 CLIP LEVEL and Resolve's page, then the timecode, what the knobs do, the levels, knobs 15 and 16. tests/test_e16_knobs.sh reads the words back out of the bytes sent: ALL PASSED; the real screen read in a camera picture on Fairlight. Not tried live: a change of page, the screen while Resolve plays, his hand on the knobs.
+**Status:** v42 installed 29.12.2026 09:20, released on GitHub (Latest) 09:25. Line 1 CLIP LEVEL and Resolve's page, then the timecode, what the knobs do, the levels, knobs 15 and 16. tests/test_e16_knobs.sh reads the words back out of the bytes sent: ALL PASSED; the real screen read in a camera picture on Fairlight. Not tried live: a change of page, the screen while Resolve plays, his hand on the knobs.
