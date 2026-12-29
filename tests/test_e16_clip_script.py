@@ -1,9 +1,13 @@
-"""scripts/e16_clip.py against a made-up timeline, no Resolve: cross fades, drop frame, the call whose end is unknown."""
+"""scripts/e16_clip.py against a made-up timeline, no Resolve: cross fades, drop frame, the call whose end is unknown,
+and what a turn and a look of the rings may touch (29.12.2026: a turn reads its own track only)."""
 import os
 import sys
 import tempfile
 
 SRC = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts', 'e16_clip.py')).read()
+
+
+TOUCHED = []                                                    # the tracks the script asked Resolve about, in order
 
 
 class Item:
@@ -22,9 +26,13 @@ class Timeline:
     """tracks: the items of audio track 1, 2, ..."""
     def __init__(self, tracks, tc, rate='25'):
         self.tracks, self.tc, self.rate = tracks, tc, rate
+        Timeline.made = getattr(Timeline, 'made', 0) + 1
+        self.uid = 'timeline %d' % Timeline.made              # never the number of one that is gone
     GetTrackCount = lambda s, k: len(s.tracks)
-    GetUniqueId = lambda s: str(id(s))
-    GetItemListInTrack = lambda s, k, n: s.tracks[n - 1]
+    GetUniqueId = lambda s: s.uid
+    def GetItemListInTrack(self, k, n):
+        TOUCHED.append(n)
+        return list(self.tracks[n - 1])
     GetSetting = lambda s, k: s.rate
     GetCurrentTimecode = lambda s: s.tc
     GetStartFrame = lambda s: 0
@@ -41,11 +49,19 @@ os.makedirs(home + '/.config')
 os.environ['HOME'] = home
 
 
-def call(tl, steps='', seq=1, check=0):
-    sys.argv = ['x', steps, str(seq), str(check)]
+def raw(tl, steps='', seq=1, check=0, look=16):
+    sys.argv = ['x', steps, str(seq), str(check), str(look)]
     g = {'project': tl}
     exec(compile(SRC, 'e16_clip.py', 'exec'), g)
     return g['result']
+
+
+def call(tl, steps='', seq=1, check=0):
+    """the call, and the levels of all tracks after it as a list (a turn answers for its own tracks only)"""
+    r = raw(tl, steps, seq, check)
+    seen = r['levels'] if not steps else dict(raw(tl)['levels'], **r['levels'])
+    r['levels'] = [seen[str(n)] for n in range(1, r['count'] + 1)]
+    return r
 
 
 # a fade of 20 frames over the cut at 100, listed between the two clips as Resolve does
@@ -101,7 +117,7 @@ six[0].p['AudioVolume'] = -10.0
 six[0].SetProperties = lambda p: False
 r = call(t, '1:1,2:1')
 assert (r['levels'][0], r['levels'][1], r['refused']) == (-10.0, -9.0, [1]), r
-assert call(None)['levels'] == []
+assert raw(None)['levels'] == {}
 
 # the playhead is his: no call ever moves it (knob 16 sends J K L since v36)
 t = Timeline([[Item(0, 100, 'a', -3.0)]], '00:00:03:24')
@@ -113,5 +129,50 @@ r = call(Timeline([[]], '00:01:00;02', '29.97 DF'))
 assert (r['frame'], r['rate'], r['drop'], r['end']) == (1800, 29.97, True, 200), r
 r = call(Timeline([], '00:00:01:00', '24'))
 assert (r['frame'], r['rate'], r['drop']) == (24, 24.0, False), r
+
+# A TURN TOUCHES ITS OWN TRACK ONLY, and with a long track it does not read every clip
+class Clip(Item):
+    asked = 0
+    def GetStart(self):
+        Clip.asked += 1
+        return self.a
+    def GetEnd(self):
+        Clip.asked += 1
+        return self.b
+
+
+many = [[Clip(i * 10, i * 10 + 10, 't%d c%d' % (n, i), -20.0) for i in range(500)] for n in range(1, 17)]
+t = Timeline(many, '00:00:40:05')                               # frame 1005: clip 100 of each track
+raw(t)
+del TOUCHED[:]
+r = raw(t, '3:0.5')
+assert list(r['levels'].items()) == [('3', -19.5)] and r['count'] == 16 and many[2][100].p['AudioVolume'] == -19.5
+assert set(TOUCHED) <= {3}, 'a turn on track 3 read the tracks %s' % sorted(set(TOUCHED))
+t.tc = '00:01:20:05'                                            # frame 2005: the playhead is on another clip
+Clip.asked = 0
+assert raw(t, '3:0.5')['levels'] == {'3': -19.5} and many[2][200].p['AudioVolume'] == -19.5 and many[2][100].p['AudioVolume'] == -19.5
+assert set(TOUCHED) <= {3} and Clip.asked < 40, 'a turn asked %d times for a start or an end' % Clip.asked
+
+# the clip under the playhead was changed by his hand since the last call: a cut, a deletion, a clip in its place
+a = Item(0, 100, 'a', -3.0)
+t = Timeline([[a]], '00:00:02:10')                              # frame 60
+raw(t)
+a.b, b = 50, Item(50, 100, 'b', -9.0)                           # cut at 50
+t.tracks[0].append(b)
+assert raw(t, '1:1')['levels'] == {'1': -8.0} and a.p['AudioVolume'] == -3.0
+b.GetStart = lambda: None                                       # deleted: Resolve answers None for it
+t.tracks[0] = [a]
+assert raw(t, '1:1')['levels'] == {'1': None}
+t.tracks[0] = [a, Item(50, 100, 'c', -4.0)]
+assert raw(t, '1:1')['levels'] == {'1': -3.0}
+
+# the rings while it plays: a few tracks a call, in turn, all 16 after four calls; a crossed border is told at once
+t = Timeline([[Item(0, 100, 'x%d' % n, -float(n)), Item(100, 200, 'y%d' % n, float(n))] for n in range(1, 17)], '00:00:01:00')
+assert len(raw(t, look=4)['levels']) == 16, 'a timeline not seen before is read whole'
+seen = [set(raw(t, look=4)['levels']) for _ in range(4)]
+assert [len(x) for x in seen] == [4] * 4 and set().union(*seen) == {str(n) for n in range(1, 17)}, seen
+t.tc = '00:00:05:00'                                            # frame 125: the second clip of every track
+assert raw(t, look=4)['levels'] == {str(n): float(n) for n in range(1, 17)}
+assert len(raw(t, look=4)['levels']) == 4
 
 print('script: ALL PASSED')

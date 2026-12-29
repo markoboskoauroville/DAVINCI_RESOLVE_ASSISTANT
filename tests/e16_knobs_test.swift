@@ -11,6 +11,13 @@ for r in 0..<4 { for c in 0..<4 { check(e16Track(control: r * 4 + c) == field[r]
 
 func near(_ a: Double?, _ b: Double) -> Bool { a.map { abs($0 - b) < 0.0001 } ?? false }
 
+extension E16Knobs {
+    /// a look that read every track
+    mutating func answer(timeline t: String?, levels l: [Double?]) -> Bool {
+        answer(timeline: t, count: l.count, levels: Dictionary(uniqueKeysWithValues: l.enumerated().map { ($0.offset + 1, $0.element) }))
+    }
+}
+
 var k = E16Knobs()
 check(k.answer(timeline: "A", levels: [-20, nil, -5, 29.9, 0, -99.9]) == false, "the first timeline is not a change")
 check(k.turn(track: 1, 3) && k.turn(track: 6, -2) && k.turn(track: 1, 1), "two knobs at once")
@@ -28,6 +35,36 @@ _ = k.answer(timeline: "A", levels: [-19.5, nil, -5, 30, 0, -100])
 check(near(k.shown(1), -19.5) && k.take() == "", "after the answer nothing is on its way")
 _ = k.turn(track: 3, 5)
 check(k.answer(timeline: "B", levels: [-1]) && !k.turned, "kept steps belong to their timeline")
+
+// a turn answers for its own track only (29.12.2026), a look while it plays for a few
+var m = E16Knobs()
+check(m.look(playing: true) == 16, "nothing known yet: all tracks are read")
+_ = m.answer(timeline: "A", levels: [-20, nil, -5])
+check(m.look(playing: false) == 16 && m.look(playing: true) == E16_LOOK_TRACKS, "standing: all; playing: a few")
+check(!m.answer(timeline: "A", count: 3, levels: [3: -4]) && near(m.shown(3), -4) && near(m.shown(1), -20) && m.shown(2) == nil, "the others keep their level")
+_ = m.answer(timeline: "A", count: 3, levels: [1: Double?.none])
+check(m.shown(1) == nil && near(m.shown(3), -4), "read, and no clip there: dark")
+check(m.answer(timeline: "B", count: 2, levels: [2: -7]) && m.shown(1) == nil && near(m.shown(2), -7), "another timeline: nothing of the old one stays")
+
+// a turn at once, two turns 0.1 s apart, and the rings are looked at also while a knob is turned without a pause
+func turning(call: Double) -> (turns: Int, looks: Int) {        // 2 s of turning without a pause
+    var c = E16Clock(), n = (turns: 0, looks: 0), at = 100.0
+    c.went(turn: false, at: at)
+    while at < 102 {
+        at = max(at, c.due(turned: true, answers: true))
+        let turn = c.turnMayGo(at: at); c.went(turn: turn, at: at); if turn { n.turns += 1 } else { n.looks += 1 }
+        at += call
+    }
+    return n
+}
+var clk = E16Clock()
+clk.went(turn: false, at: 100)
+check(clk.due(turned: true, answers: true) < 100 && clk.turnMayGo(at: 100.01), "a turn goes out at once")
+clk.went(turn: true, at: 100.01)
+check(!clk.turnMayGo(at: 100.1) && near(clk.due(turned: true, answers: true), 100.11), "the next one 0.1 s later")
+check(near(clk.due(turned: true, answers: false), 100.31), "a silent Resolve is asked every 0.3 s")
+check(turning(call: 0.03).turns >= 14 && turning(call: 0.03).looks >= 7, "quick calls: turns and looks side by side \(turning(call: 0.03))")
+check(turning(call: 0.15).looks >= 2, "slow calls: the looks still come \(turning(call: 0.15))")
 
 // a press = 0.0 dB on the knob's track
 var p = E16Knobs()

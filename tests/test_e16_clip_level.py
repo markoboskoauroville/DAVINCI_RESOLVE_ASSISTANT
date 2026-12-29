@@ -228,7 +228,7 @@ def places(port, page, tc, playing=False):
 
 ONE_CALL = """import statistics, sys, time
 src = compile(open(%r).read(), 'e16_clip.py', 'exec')
-sys.argv, t = ['x', '', '0', '0', '0'], []
+sys.argv, t = ['x', '', '0', '0', '16'], []
 for _ in range(40):
     x = time.time(); exec(src, {'project': project, 'result': None}); t.append((time.time() - x) * 1000)
 result = [round(statistics.median(t), 1), round(max(t), 1)]"""

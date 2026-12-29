@@ -354,13 +354,11 @@ final class E16Clip: ObservableObject {
         var told = 0                                        // dropped turns already said
         var answers = false                                 // steps go only to a Resolve that answered the call before
         var unknown = 0                                     // the call whose end is not known
-        var last = 0.0, lastTurn = 0.0                      // the last call, the last one with steps
+        var clock = E16Clock()                              // when a turn and when a look may go out
         while true {
             lock.lock()
-            // a turn goes out at once, but never two turns within 0.1 s; without a turn the ring looks five times a second, ten
-            // times while it plays (the timecode)
             while run == r {
-                let now = CACurrentMediaTime(), due = !answers ? last + 0.3 : knobs.turned ? lastTurn + 0.1 : last + (transport.step > 0 ? 0.1 : 0.2)
+                let now = CACurrentMediaTime(), due = clock.due(turned: knobs.turned, answers: answers)
                 if now >= due { break }
                 lock.wait(until: Date().addingTimeInterval(due - now))
             }
@@ -368,26 +366,28 @@ final class E16Clip: ObservableObject {
             let now = CACurrentMediaTime()
             knobs.expire(at: now)
             let waited = knobs.age(at: now)
-            let sent = answers && unknown == 0 ? knobs.take(at: now) : ""
+            let sent = answers && unknown == 0 && clock.turnMayGo(at: now) ? knobs.take(at: now) : ""
+            let look = knobs.look(playing: answers && transport.step > 0)
             let lost = knobs.dropped - told
             told = knobs.dropped
             lock.unlock()
             if lost > 0 { tellDropped(lost) }
 
-            last = CACurrentMediaTime(); seq += 1
-            if !sent.isEmpty { lastTurn = last }
+            clock.went(turn: !sent.isEmpty, at: CACurrentMediaTime()); seq += 1
             // with steps: the router gets what is left of their time, and drops the call when its turn comes later
-            let (code, body) = call([sent, "\(seq)", "\(unknown)"], fresh: sent.isEmpty ? nil : E16_FRESH - waited)
+            let (code, body) = call([sent, "\(seq)", "\(unknown)", "\(look)"], fresh: sent.isEmpty ? nil : E16_FRESH - waited)
 
             lock.lock()
             guard run == r else { lock.unlock(); return }
             if code == 200, let res = body["result"] as? [String: Any] {
                 if unknown != 0 { knobs.giveBack(landed: res["landed"] as? [Int] ?? [], at: CACurrentMediaTime()); unknown = 0 }
-                _ = knobs.answer(timeline: res["tl"] as? String, levels: (res["levels"] as? [Any] ?? []).map { ($0 as? NSNumber)?.doubleValue })
+                var read: [Int: Double?] = [:]              // a turn answers for its own tracks, a look for those it read
+                for (n, v) in res["levels"] as? [String: Any] ?? [:] { if let n = Int(n) { read.updateValue((v as? NSNumber)?.doubleValue, forKey: n) } }
+                _ = knobs.answer(timeline: res["tl"] as? String, count: res["count"] as? Int ?? 0, levels: read)
                 if let f = res["frame"] as? Int {
                     transport.look(frame: f, at: CACurrentMediaTime())
                     timecode.answer(frame: f, rate: (res["rate"] as? NSNumber)?.doubleValue ?? 25, drop: res["drop"] as? Bool ?? false,
-                                    end: (res["end"] as? NSNumber)?.intValue ?? 0, at: CACurrentMediaTime())
+                                    end: (res["end"] as? NSNumber)?.intValue, at: CACurrentMediaTime())
                     timecode.follow(transport, at: CACurrentMediaTime())
                 } else { timecode = E16Timecode() }         // no timeline is open
                 if !sent.isEmpty, let t = turnedAt {

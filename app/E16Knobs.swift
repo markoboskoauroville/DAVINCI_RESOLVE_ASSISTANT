@@ -6,6 +6,11 @@ let E16_DB_PER_STEP = 0.1
 /// A turn or press not sent within this many seconds is dropped: it never changes his project late (29.12.2026: turns made while
 /// Resolve was silent landed half an hour later). A call normally waits well under 0.5 s, p99 about 1.3 s.
 let E16_FRESH = 3.0
+/// The looks for the rings while Resolve plays: so many tracks each time (scripts/e16_clip.py takes them in turn, and at once those whose
+/// clip border was crossed), so many seconds apart. MEASURED 29.12.2026, a level changed by another hand is on the ring after / a turn takes, medians:
+/// 4 tracks 480 ms / 38 ms, 8 tracks 228 / 48 to 90, 16 tracks 164 to 208 / 96 to 103.
+let E16_LOOK_TRACKS = 8
+let E16_LOOK_GAP = 0.2
 
 /// THE TABLE: control 0 ... 15 (the E16 numbers knobs, rings and cells along the rows) -> audio track 1 ... 16, down the columns.
 /// Marko, 25.12.2026: "you work in columns. So first column from top to bottom, 1, 2, 3, 4."
@@ -215,8 +220,8 @@ struct E16Timecode {
     private var shuttling = false                           // J, or L more than once: the speed is not known, nothing is counted
     private let silence = 0.4                               // an answer younger than this is shown as it is
 
-    mutating func answer(frame f: Int, rate r: Double, drop d: Bool, end e: Int, at t: Double) {
-        frame = f; rate = r; drop = d; end = e; at = t; guessed = false
+    mutating func answer(frame f: Int, rate r: Double, drop d: Bool, end e: Int?, at t: Double) {
+        frame = f; rate = r; drop = d; end = e ?? end; at = t; guessed = false
     }
     /// it started or stopped at `t`
     mutating func plays(_ now: Bool, at t: Double) {
@@ -238,6 +243,22 @@ struct E16Timecode {
     }
     func text(at t: Double) -> String { place(at: t).map { e16Timecode($0, rate: rate, drop: drop) } ?? "" }
     func readout(at t: Double) -> E16Readout { E16Readout(text: text(at: t), counted: guessed || counting(at: t) || (frame != nil && shuttling && t - at > silence)) }
+}
+
+/// When the next call to Resolve goes out. A turn at once, but never two within 0.1 s; the look for the rings every E16_LOOK_GAP, also
+/// between the turns of a long turning; when the turns leave no room for it, it goes first after 0.8 s: the other rings never stand still.
+struct E16Clock {
+    private let turnGap = 0.1, silentGap = 0.3, lookFirst = 0.8
+    private var lastTurn = 0.0, lastLook = 0.0, last = 0.0
+    func turnMayGo(at t: Double) -> Bool { t >= lastTurn + turnGap && t < lastLook + lookFirst }
+    func due(turned: Bool, answers: Bool) -> Double {
+        if !answers { return last + silentGap }
+        return turned ? min(lastTurn + turnGap, lastLook + E16_LOOK_GAP) : lastLook + E16_LOOK_GAP
+    }
+    mutating func went(turn: Bool, at t: Double) {
+        last = t
+        if turn { lastTurn = t } else { lastLook = t }
+    }
 }
 
 struct E16Knobs {
@@ -308,9 +329,15 @@ struct E16Knobs {
         flying = E16Knobs.nothing
     }
 
-    /// what Resolve has now; true = another timeline than before: what was kept is dropped, it belongs to theirs
-    mutating func answer(timeline t: String?, levels l: [Double?]) -> Bool {
+    /// how many tracks the next look reads: all while nothing is known or Resolve stands
+    func look(playing: Bool) -> Int { playing && levels != nil ? E16_LOOK_TRACKS : 16 }
+
+    /// what Resolve has now, of the tracks that were read (track: level); the others keep what they had. true = another timeline than
+    /// before: what was kept is dropped, it belongs to theirs
+    mutating func answer(timeline t: String?, count: Int, levels read: [Int: Double?]) -> Bool {
         let other = levels != nil && t != timeline
+        let had = other ? [] : levels ?? []
+        let l = (0..<count).map { i in read[i + 1] ?? (i < had.count ? had[i] : nil) }
         if other { waiting = E16Knobs.nothing }
         flying = E16Knobs.nothing
         timeline = t; levels = l
