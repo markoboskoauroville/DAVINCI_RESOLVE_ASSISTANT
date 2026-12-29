@@ -265,6 +265,6 @@ Reading: MULTICAM on = G1–G5 lit and working in every app. A press brings Reso
 ## 29.12.2026: the E16 levels dead while Resolve answers no script (v39)
 > "I connected E16. It can only do play and stop ... The leveling of channels doesn't detect channels anymore. It's broken"
 
-Measured: Resolve accepts the script connection and never answers the first command, for every script, not only this app. The cause inside Resolve is not proven yet (suspects: playback, a blank Project Manager window behind the project).
-Found beside it and repaired in v39: while Resolve was silent the router's queue grew to 149 calls. Now one failed probe answers BUSY to all, and a call whose sender hung up never runs. This alone does not bring the levels back.
-**Status:** v39 built, NOT installed; tests/test_router_queue.py green against a made-up worker, not yet with Resolve.
+Measured: Resolve accepted the script connection and answered no command, for any script, also with playback stopped. A script thread in Resolve waited for the main thread, which was mostly idle. It answered at once off the Fairlight page (Project Manager 08:29, Edit 08:33); back on Fairlight it fell silent once (08:29) and stayed answering once (08:33). WHY Resolve falls silent there is not known.
+Found beside it and repaired in v39: the router's queue grew to 149 calls while Resolve was silent. Now one failed probe answers BUSY to all, and a call whose sender hung up never runs. v39 does not cure the silence.
+**Status:** v39 installed 29.12.2026 08:35. Live read on his Fairlight page 200; tests/test_e16_clip_level.py --knobs ALL PASSED (test project, MIDI made by the test). Not tried: his hand on the real knobs.

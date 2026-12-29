@@ -87,3 +87,11 @@ Poll the mouse (macOS draws a status item once per display, only one copy owns t
 ## Restarting the Assistant drops the E16 (25.12.2026, v34)
 The E16 owner file is bound to the pid: after a quit and a new start the E16 does not come back by itself (the default holder takes it).
 After an install: click the E16 badge, or write ~/.config/mantra-e16-owner.json with the new pid.
+
+## 29.12.2026 (v39: Resolve silent on Fairlight)
+
+- **Resolve can answer no script on the Fairlight page although nothing plays.** Cure that worked once: Workspace > Switch to Page > Edit, then
+  Fairlight. Try it before a restart. The cause inside Resolve is not known; the blank Project Manager window was not it.
+- **Knob turns made before Resolve's first answer are kept and land when it answers**, here half an hour later (track 1, 4.6 to 4.2 dB).
+- **`macro do` with Resolve in front hangs while the API is silent**: its place check asks Resolve for the page. Accessibility presses work.
+- **Opening the Project Manager saves the open project** (seen in Resolve's log).
