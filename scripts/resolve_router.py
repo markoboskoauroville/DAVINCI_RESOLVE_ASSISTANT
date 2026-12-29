@@ -21,7 +21,8 @@ HTTP on 127.0.0.1, port claimed as "resolve" in ~/.config/mantra-ports.json (894
     POST /open?page=edit         switch the page (first in line, 3 s)
     POST /run                    {"who": "elevate", "code": "...", "timeout": 60} or {"who":..., "file": "/x.py",
                                  "args": [...]}: the code runs in the worker with  resolve, project, pm  given and
-                                 sets  result ; the answer is {"ok", "result", "out", "error", "seconds"}
+                                 sets  result ; the answer is {"ok", "result", "out", "error", "seconds"}. With "fresh": 3 the
+                                 call is dropped (410) when its turn comes more than 3 s after it was asked
     POST /hold                   {"who": "elevate", "minutes": 5}: only that caller's /run jobs go until it lets go or
                                  the minutes pass (page switches still go: they are his hand)
     POST /release                {"who": "elevate"}
@@ -246,6 +247,10 @@ class Router:
                 box.put((409, {'ok': False, 'error': 'too late: the page was asked 1.5 s ago, its keys went instead'}))
                 self.note(job, 'stale', 0)
                 continue
+            if job.get('fresh') is not None and time.time() - job['made'] > job['fresh']:
+                box.put((410, {'ok': False, 'dropped': True, 'error': 'dropped: it waited longer than %.1f s' % job['fresh']}))
+                self.note(job, 'dropped', time.time() - job['made'])
+                continue
             self.running = {'who': job.get('who'), 'kind': job['kind'], 'started': time.time()}
             t = time.time()
             ans = self.call(job, job.get('timeout', 60))
@@ -424,7 +429,8 @@ class Door(BaseHTTPRequestHandler):
             if not (b.get('code') or b.get('file')):
                 return self.send(400, {'error': 'give "code" or "file"'})
             job = {'kind': 'run', 'who': who, 'code': b.get('code'), 'file': b.get('file'), 'args': b.get('args', []),
-                   'quiet': bool(b.get('quiet')), '_socket': self.connection, 'timeout': min(float(b.get('timeout', 60)), 1800)}
+                   'quiet': bool(b.get('quiet')), 'made': time.time(),
+                   'fresh': None if b.get('fresh') is None else float(b['fresh']), '_socket': self.connection, 'timeout': min(float(b.get('timeout', 60)), 1800)}
             self.send(*R.submit(job, 1))
         elif u.path == '/hold':
             if R.hold and R.hold['until'] > time.time() and R.hold['who'] != who:

@@ -3,6 +3,9 @@
 import Foundation
 
 let E16_DB_PER_STEP = 0.1
+/// A turn or press not sent within this many seconds is dropped: it never changes his project late (29.12.2026: turns made while
+/// Resolve was silent landed half an hour later). A call normally waits well under 0.5 s, p99 about 1.3 s.
+let E16_FRESH = 3.0
 
 /// THE TABLE: control 0 ... 15 (the E16 numbers knobs, rings and cells along the rows) -> audio track 1 ... 16, down the columns.
 /// Marko, 25.12.2026: "you work in columns. So first column from top to bottom, 1, 2, 3, 4."
@@ -241,6 +244,7 @@ struct E16Knobs {
     /// one knob's order to Resolve: steps on the level Resolve has, or (after a press) on 0.0 dB
     private struct Order {
         var steps = 0, zero = false
+        var at = 0.0, n = 0                                  // the oldest turn in it, and how many turns and presses
         var none: Bool { steps == 0 && !zero }
         var text: String { (zero ? "=" : "") + String(format: "%.1f", Double(steps) * E16_DB_PER_STEP) }
         func on(_ dB: Double) -> Double { (zero ? 0 : dB) + Double(steps) * E16_DB_PER_STEP }
@@ -254,34 +258,52 @@ struct E16Knobs {
     private var timeline: String?
 
     var turned: Bool { waiting.contains { !$0.none } }
+    private(set) var dropped = 0                            // turns and presses dropped as too old
+
+    /// how long the oldest waiting turn has waited
+    func age(at t: Double) -> Double { waiting.filter { !$0.none }.map { t - $0.at }.max() ?? 0 }
+
+    /// what waited longer than E16_FRESH goes
+    mutating func expire(at t: Double) {
+        for i in 0..<16 where !waiting[i].none && t - waiting[i].at > E16_FRESH {
+            dropped += waiting[i].n; waiting[i] = Order()
+        }
+    }
 
     private func has(_ track: Int) -> Bool { levels.map { track <= $0.count } ?? true }
 
     /// false = the timeline has no such track, nothing is kept
-    mutating func turn(track: Int, _ step: Int) -> Bool {
+    mutating func turn(track: Int, _ step: Int, at t: Double = 0) -> Bool {
         guard has(track) else { return false }
+        expire(at: t)
+        if waiting[track - 1].none { waiting[track - 1].at = t }
+        waiting[track - 1].n += 1
         waiting[track - 1].steps = max(-1300, min(1300, waiting[track - 1].steps + step))      // 130 dB, the whole range
         return true
     }
 
     /// 0.0 dB, whatever was turned before: the waiting steps go, and those in the running call are overwritten by the next one
-    mutating func press(track: Int) -> Bool {
+    mutating func press(track: Int, at t: Double = 0) -> Bool {
         guard has(track) else { return false }
-        waiting[track - 1] = Order(zero: true)
+        waiting[track - 1] = Order(zero: true, at: t, n: 1)
         return true
     }
 
     /// everything that waits, for one call: "track:dB" adds, "track:=dB" sets, with commas between
-    mutating func take() -> String {
+    mutating func take(at t: Double = 0) -> String {
+        expire(at: t)
         flying = waiting
         waiting = E16Knobs.nothing
         return flying.enumerated().filter { !$0.element.none }.map { "\($0.offset + 1):" + $0.element.text }.joined(separator: ",")
     }
 
     /// the call did not run (landed: none) or its end was unknown: what did not land waits again, except under a later press
-    mutating func giveBack(landed: [Int]) {
-        for i in 0..<16 where !landed.contains(i + 1) && !waiting[i].zero {
-            waiting[i] = Order(steps: waiting[i].steps + flying[i].steps, zero: flying[i].zero)
+    mutating func giveBack(landed: [Int], at t: Double = 0) {
+        expire(at: t)
+        for i in 0..<16 where !landed.contains(i + 1) && !waiting[i].zero && !flying[i].none {
+            let old = flying[i], new = waiting[i]
+            if t - old.at > E16_FRESH { dropped += old.n; continue }
+            waiting[i] = Order(steps: new.steps + old.steps, zero: old.zero, at: old.at, n: new.n + old.n)
         }
         flying = E16Knobs.nothing
     }

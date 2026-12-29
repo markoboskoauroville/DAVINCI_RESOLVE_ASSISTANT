@@ -92,6 +92,8 @@ final class E16Clip: ObservableObject {
     private var timecode = E16Timecode()                    // line 2 of the E16's screen
     private let knobPage = E16KnobPage.clipLevel            // line 1 and 3: what the level knobs do
     private var turnedAt: Double?                           // the first turn not yet answered, for the log
+    @Published var dropped = 0                              // turns too old to be done, shown in the window for a while
+    private var forget: DispatchWorkItem?
     private var written: E16Screen?                         // on the E16's screen now
     private var writtenAt = 0.0
     private var late = false                                // a newer picture waits for E16_SCREEN_GAP
@@ -201,7 +203,7 @@ final class E16Clip: ObservableObject {
             DispatchQueue.main.async { self.playTurned(step, key, at: t) }
             return
         }
-        let kept = knobs.turn(track: e16Track(control: Int(cc) - 1), step)
+        let kept = knobs.turn(track: e16Track(control: Int(cc) - 1), step, at: CACurrentMediaTime())
         if kept, turnedAt == nil { turnedAt = CACurrentMediaTime() }
         lock.signal(); lock.unlock()
         if kept { paint() }
@@ -215,7 +217,7 @@ final class E16Clip: ObservableObject {
         let track = e16Track(control: Int(note))
         lock.lock()
         guard live, gate.accepts(source, note + 1, at: CACurrentMediaTime()) else { lock.unlock(); return }     // the turns' number
-        let kept = knobs.press(track: track)
+        let kept = knobs.press(track: track, at: CACurrentMediaTime())
         lock.signal(); lock.unlock()
         log("E16: knob \(note + 1) pressed, track \(track)" + (kept ? " to 0 dB" : ": no such track"))
         if kept { paint() }
@@ -349,6 +351,7 @@ final class E16Clip: ObservableObject {
 
     private func drive(_ r: Int) {
         var seq = Int(Date().timeIntervalSince1970 * 10)    // never a number of an earlier run
+        var told = 0                                        // dropped turns already said
         var answers = false                                 // steps go only to a Resolve that answered the call before
         var unknown = 0                                     // the call whose end is not known
         var last = 0.0, lastTurn = 0.0                      // the last call, the last one with steps
@@ -362,17 +365,24 @@ final class E16Clip: ObservableObject {
                 lock.wait(until: Date().addingTimeInterval(due - now))
             }
             guard run == r else { lock.unlock(); return }
-            let sent = answers && unknown == 0 ? knobs.take() : ""
+            let now = CACurrentMediaTime()
+            knobs.expire(at: now)
+            let waited = knobs.age(at: now)
+            let sent = answers && unknown == 0 ? knobs.take(at: now) : ""
+            let lost = knobs.dropped - told
+            told = knobs.dropped
             lock.unlock()
+            if lost > 0 { tellDropped(lost) }
 
             last = CACurrentMediaTime(); seq += 1
             if !sent.isEmpty { lastTurn = last }
-            let (code, body) = call([sent, "\(seq)", "\(unknown)"])
+            // with steps: the router gets what is left of their time, and drops the call when its turn comes later
+            let (code, body) = call([sent, "\(seq)", "\(unknown)"], fresh: sent.isEmpty ? nil : E16_FRESH - waited)
 
             lock.lock()
             guard run == r else { lock.unlock(); return }
             if code == 200, let res = body["result"] as? [String: Any] {
-                if unknown != 0 { knobs.giveBack(landed: res["landed"] as? [Int] ?? []); unknown = 0 }
+                if unknown != 0 { knobs.giveBack(landed: res["landed"] as? [Int] ?? [], at: CACurrentMediaTime()); unknown = 0 }
                 _ = knobs.answer(timeline: res["tl"] as? String, levels: (res["levels"] as? [Any] ?? []).map { ($0 as? NSNumber)?.doubleValue })
                 if let f = res["frame"] as? Int {
                     transport.look(frame: f, at: CACurrentMediaTime())
@@ -390,26 +400,40 @@ final class E16Clip: ObservableObject {
             } else {
                 if answers { log("E16: Resolve does not answer (\(code)): the steps are kept") }
                 answers = false
-                if code == 503 || code == 423 { if unknown == 0 { knobs.giveBack(landed: []) } }     // it never ran
+                if code == 503 || code == 423 || code == 410 { if unknown == 0 { knobs.giveBack(landed: [], at: CACurrentMediaTime()) } }     // it never ran
                 else if !sent.isEmpty { unknown = seq }
                 if code == 504 || (code == 503 && body["state"] as? String == "busy") {
                     transport.noAnswer()
                     timecode.follow(transport, at: timecode.at)     // silent since the last answer
                 }
-                if body["state"] as? String == "gone" { knobs = E16Knobs(); transport = E16Transport(); timecode = E16Timecode(); unknown = 0 }
+                if body["state"] as? String == "gone" { knobs = E16Knobs(); told = 0; transport = E16Transport(); timecode = E16Timecode(); unknown = 0 }
             }
             lock.unlock()
             paint()
         }
     }
 
+    /// the window says for a while how many turns were too old to be done
+    private func tellDropped(_ n: Int) {
+        log("E16: \(n) knob turns dropped: they waited over \(Int(E16_FRESH)) s for Resolve")
+        DispatchQueue.main.async { [self] in
+            dropped += n
+            forget?.cancel()
+            let w = DispatchWorkItem { [weak self] in self?.dropped = 0 }
+            forget = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: w)
+        }
+    }
+
     /// Waits for the router's own answer: Resolve gets 2 s, then the router gives up. A call given up HERE could still stand in
     /// the router's queue and run later, a second time; so the wait is longer than anything in front of it.
-    private func call(_ args: [String]) -> (Int, [String: Any]) {
+    private func call(_ args: [String], fresh: Double?) -> (Int, [String: Any]) {
         var req = URLRequest(url: URL(string: "http://127.0.0.1:\(ROUTER_PORT)/run")!, timeoutInterval: 2500)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["who": "e16", "file": SCRIPTS + "/e16_clip.py", "args": args, "timeout": 2, "quiet": true])
+        var job: [String: Any] = ["who": "e16", "file": SCRIPTS + "/e16_clip.py", "args": args, "timeout": 2, "quiet": true]
+        if let fresh { job["fresh"] = fresh }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: job)
         let done = DispatchSemaphore(value: 0)
         var answer: (Int, [String: Any]) = (0, [:])
         URLSession.shared.dataTask(with: req) { d, resp, _ in
@@ -436,6 +460,10 @@ struct E16Switch: View {
         HStack(spacing: 4) {
             E16Badge(connected: e16.found, onTake: { if wasOn { e16.flip() } })
             if e16.on && !e16.found { Text("NOT FOUND").font(.system(size: 9, weight: .bold)).foregroundColor(AMBER) }
+            if e16.on, e16.dropped > 0 {
+                Text("DROPPED \(e16.dropped)").font(.system(size: 9, weight: .bold)).foregroundColor(AMBER).lineLimit(1).fixedSize()
+                    .help("Knob turns that waited over \(Int(E16_FRESH)) seconds for Resolve were dropped: nothing changes in your project late.")
+            }
             if e16.on, e16.found, let p = e16.playback, let s = p.state {        // knob 16, in the colour of its ring
                 Text(p.word).font(.system(size: 9, weight: .bold)).foregroundColor(e16Colour(s))
             }

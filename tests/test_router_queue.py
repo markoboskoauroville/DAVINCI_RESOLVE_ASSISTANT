@@ -46,9 +46,12 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 threading.Thread(target=rr.R.dispatch, daemon=True).start()
 
 
-def post(code, out):
+def post(code, out, limit=None):
     t = time.time()
-    req = urllib.request.Request('http://127.0.0.1:%d/run' % PORT, json.dumps({'who': 'test', 'code': code}).encode())
+    job = {'who': 'test', 'code': code}
+    if limit is not None:
+        job['fresh'] = limit
+    req = urllib.request.Request('http://127.0.0.1:%d/run' % PORT, json.dumps(job).encode())
     try:
         s = urllib.request.urlopen(req, timeout=30).status
     except urllib.error.HTTPError as e:
@@ -84,6 +87,24 @@ post('after', rest)
 first.join()
 print('ran:', ran)
 two = ran == ['slow', 'after'] and [c for c, _ in rest] == [200, 200]
+
+# 3. a knob turn that waited longer than its limit is dropped, a fresh one runs (29.12.2026: turns landed half an hour late)
+time.sleep(rr.PROBE_GAP + 0.1)
+del ran[:]
+late, fresh, said = [], [], []
+rr.log = said.append
+first = threading.Thread(target=post, args=('slow', []))
+first.start()
+time.sleep(0.2)
+old = threading.Thread(target=post, args=('too old', late, 0.1))
+old.start()
+time.sleep(0.05)
+post('fresh', fresh, 30)
+old.join()
+first.join()
+print('ran:', ran, ' late:', [c for c, _ in late])
+three = ran == ['slow', 'fresh'] and [c for c, _ in late] == [410] and [c for c, _ in fresh] == [200] and any('dropped' in t for t in said)
 print('one failed probe answers all:', 'PASS' if one else 'FAIL')
 print('a call given up never runs:', 'PASS' if two else 'FAIL')
-sys.exit(0 if one and two else 1)
+print('a call that waited too long is dropped:', 'PASS' if three else 'FAIL')
+sys.exit(0 if one and two and three else 1)
